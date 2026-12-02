@@ -48,6 +48,18 @@ O **Fast Clipper** é um estúdio local de corte e edição vertical (**9:16** e
 ### Enquadramento 9:16 e Troca Dinâmica de Cena
 
 <p align="center">
+  <img src="docs/images/exemplo-antes-depois.jpg" alt="Teste real: origem 16:9 com facecam detectada pelo YuNet → saída 9:16 Stacked" width="100%" />
+</p>
+
+<p align="center">
+  <img src="docs/images/exemplo-corte-9x16.gif" alt="Prévia animada do corte 9:16 gerado pelo Fast Clipper" width="280" />
+</p>
+
+<p align="center">
+  <sub>Teste real executado no Fast Clipper: detecção automática de facecam via YuNet ONNX (<code>190, 155, 270×276</code>) + renderização <code>1080×1920</code> em passo único no FFmpeg (<code>-14 LUFS</code>).</sub>
+</p>
+
+<p align="center">
   <img src="docs/images/layout-dinamico.svg" alt="Diagrama do enquadramento 9:16 com troca dinâmica de cena (Stacked ↔ Solo)" width="100%" />
 </p>
 
@@ -122,6 +134,12 @@ Use somente conteúdo próprio ou autorizado. Não envie vídeos privados, crede
   - `faster-whisper` (CUDA GPU or CPU fallback), animated ASS caption presets (`Viral Bounce`, `Minimal Clean`, `Cinema Editorial`), `-14 LUFS` loudness normalization, `@handle` watermark, and `.zip` export bundles (`.mp4` + `.srt` + `capa.jpg` + social copy).
 - **Autopilot with Human Approval Queue (`/aprovacao`):**
   - Watches authorized channels or an inbox folder, renders candidates, and only publishes after explicit human approval.
+
+### Real-World Output (Before → After)
+
+<p align="center">
+  <img src="docs/images/exemplo-antes-depois.jpg" alt="Real test: 16:9 gameplay + YuNet detected facecam → 9:16 Stacked output" width="100%" />
+</p>
 
 ### Quick start (Dev)
 
