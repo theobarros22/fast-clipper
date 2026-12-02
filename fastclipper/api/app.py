@@ -419,6 +419,7 @@ class TranscribeRequest(BaseModel):
     language: Optional[str] = "pt"
     model_name: Optional[str] = None
     force_retranscribe: bool = False
+    engine: Literal["auto", "whisper", "youtube"] = "auto"
 
 
 class PreviewFrameRequest(BaseModel):
@@ -915,27 +916,81 @@ def studio_list_sources(project_id: Optional[str] = Query(None)):
 
 @app.post("/api/v1/studio/transcribe", tags=["Studio"])
 def studio_transcribe_source(req: TranscribeRequest):
-    """Transcreve o vídeo com faster-whisper (CUDA/CPU) e retorna timestamps por palavra com cache SQLite."""
+    """Transcreve o vídeo via legendas do YouTube (json3) ou faster-whisper (CUDA/CPU)."""
+    from fastclipper.ingest.vod_ingest import compute_file_sha256
+    from fastclipper.live.youtube_live import YouTubeLiveIngestor
+    from fastclipper.transcribe.youtube_captions import fetch_youtube_words, load_caption_meta
+
     file_sha256: Optional[str] = None
+    source_row: Optional[Dict[str, Any]] = None
     if req.source_id:
-        src = sqlite_store.get_source(req.source_id)
-        if not src:
+        source_row = sqlite_store.get_source(req.source_id)
+        if not source_row:
             raise HTTPException(status_code=404, detail="Fonte não encontrada.")
-        target_path = Path(src["file_path"])
-        file_sha256 = src["file_sha256"]
+        target_path = Path(source_row["file_path"])
+        file_sha256 = source_row["file_sha256"]
     elif req.video_path:
         target_path = validate_input_path(req.video_path)
     else:
         raise HTTPException(status_code=400, detail="Informe 'source_id' ou 'video_path'.")
 
+    caption_meta = load_caption_meta(target_path) or {}
+    caption_url = caption_meta.get("caption_url")
+    caption_lang = caption_meta.get("caption_lang") or req.language or "pt"
+    origin_url = caption_meta.get("origin_url") or (source_row.get("origin_url") if source_row else None)
+    is_youtube_source = bool(
+        caption_url
+        and (
+            not origin_url
+            or YouTubeLiveIngestor.detect_platform(str(origin_url)) == "youtube"
+        )
+    )
+
+    def _build_youtube_response(yt_words: List[Any]) -> Dict[str, Any]:
+        sha = file_sha256 or (compute_file_sha256(target_path) if target_path.is_file() else "")
+        words_dicts = [w.to_dict() for w in yt_words]
+        total_dur = round(max((w["end_s"] for w in words_dicts), default=0.0), 3)
+        full_text = " ".join(w["word"] for w in words_dicts).strip()
+        return {
+            "file_sha256": sha,
+            "language": str(caption_lang).split("-")[0] if caption_lang else (req.language or "pt"),
+            "model_name": "youtube-json3",
+            "duration_s": total_dur,
+            "words": words_dicts,
+            "full_text": full_text,
+            "from_cache": False,
+            "device": "youtube",
+            "engine": "youtube",
+        }
+
+    if req.engine == "youtube":
+        if not is_youtube_source or not caption_url:
+            raise HTTPException(
+                status_code=422,
+                detail="Esta fonte não possui faixa de legendas do YouTube disponível.",
+            )
+        yt_words = fetch_youtube_words(str(caption_url))
+        if yt_words is None:
+            raise HTTPException(
+                status_code=422,
+                detail="Não foi possível baixar ou interpretar as legendas do YouTube para esta fonte.",
+            )
+        return _build_youtube_response(yt_words)
+
+    if req.engine == "auto" and is_youtube_source and caption_url:
+        yt_words = fetch_youtube_words(str(caption_url))
+        if yt_words is not None:
+            return _build_youtube_response(yt_words)
+
     try:
-        return whisper_service.transcribe(
+        res = whisper_service.transcribe(
             media_path=target_path,
             file_sha256=file_sha256,
             language=req.language,
             model_name=req.model_name,
             force_retranscribe=req.force_retranscribe,
         )
+        return {**res, "engine": "whisper"}
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
     except Exception as exc:

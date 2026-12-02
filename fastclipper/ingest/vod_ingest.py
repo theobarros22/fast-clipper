@@ -143,8 +143,22 @@ class VodIngestor:
         if not probe.is_valid:
             raise ValueError(f"VOD baixado reprovado no pre-check: {probe.message}")
 
+        from fastclipper.transcribe.youtube_captions import save_caption_meta, select_caption_track
+
         sha256 = compute_file_sha256(downloaded)
-        return self.store.save_source(
+        track = select_caption_track(info or {}, (info or {}).get("language"))
+        caption_url = track["url"] if track else None
+        caption_lang = track["lang"] if track else (info or {}).get("language")
+        caption_source = track["source"] if track else None
+        save_caption_meta(
+            downloaded.resolve(),
+            origin_url=url,
+            caption_url=caption_url,
+            caption_lang=caption_lang,
+            caption_source=caption_source,
+        )
+
+        saved = self.store.save_source(
             project_id=project_id,
             title=title or info.get("title") or downloaded.stem,
             origin_type="yt_dlp",
@@ -157,3 +171,6 @@ class VodIngestor:
             height=probe.height,
             has_audio=probe.has_audio,
         )
+        saved["caption_url"] = caption_url
+        saved["caption_lang"] = caption_lang
+        return saved
