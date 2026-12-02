@@ -14,6 +14,11 @@ from pydantic import BaseModel
 from fastclipper.autopilot.config import AutopilotConfig, default_config_path, load_config
 from fastclipper.autopilot.publisher import PublishError, publish_candidate
 from fastclipper.autopilot.state import AutopilotState
+from fastclipper.signals.learning import (
+    default_weights_dict,
+    load_weights,
+    recompute_and_save_weights,
+)
 
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["Piloto Automático"])
@@ -31,6 +36,13 @@ def _cfg() -> AutopilotConfig:
 
 def _state() -> AutopilotState:
     return AutopilotState(_cfg().db_path)
+
+
+def _recompute_weights_safe(st: AutopilotState) -> None:
+    try:
+        recompute_and_save_weights(st.list_labeled_features())
+    except Exception as exc:
+        logger.warning("Não foi possível atualizar pesos aprendidos: %s", exc)
 
 
 class ApproveRequest(BaseModel):
@@ -95,20 +107,27 @@ def approve(candidate_id: str, req: ApproveRequest):
     if not buffer_ready:
         log = {"note": "Buffer não configurado: publique manualmente.", "package_zip": cand.get("package_zip")}
         import json
-        return st.update_candidate(candidate_id, status="aprovado", publish_log=json.dumps(log, ensure_ascii=False))
+        updated = st.update_candidate(candidate_id, status="aprovado", publish_log=json.dumps(log, ensure_ascii=False))
+        _recompute_weights_safe(st)
+        return updated
 
     import json
     try:
         log = publish_candidate(cand, cfg.buffer, cfg.media_host, platforms)
     except PublishError as exc:
-        return st.update_candidate(
+        updated = st.update_candidate(
             candidate_id, status="aprovado",
             publish_log=json.dumps({"error": str(exc)}, ensure_ascii=False),
         )
+        _recompute_weights_safe(st)
+        return updated
     ok = any(r.get("ok") for r in log["results"].values())
-    return st.update_candidate(
+    updated = st.update_candidate(
         candidate_id, status="agendado" if ok else "falhou", publish_log=json.dumps(log, ensure_ascii=False)
     )
+    if ok:
+        _recompute_weights_safe(st)
+    return updated
 
 
 @router.post("/api/v1/autopilot/candidates/{candidate_id}/reject")
@@ -116,7 +135,21 @@ def reject(candidate_id: str):
     st = _state()
     if not st.get_candidate(candidate_id):
         raise HTTPException(404, "Candidato não encontrado.")
-    return st.update_candidate(candidate_id, status="rejeitado")
+    updated = st.update_candidate(candidate_id, status="rejeitado")
+    _recompute_weights_safe(st)
+    return updated
+
+
+@router.get("/api/v1/autopilot/weights")
+def autopilot_weights():
+    """Retorna os pesos padrão e os pesos aprendidos a partir das avaliações do piloto."""
+    loaded = load_weights()
+    return {
+        "padrao": default_weights_dict(),
+        "aprendido": loaded["weights"],
+        "n": loaded["n"],
+        "alpha": loaded["alpha"],
+    }
 
 
 @router.post("/api/v1/autopilot/run-now")
