@@ -1,39 +1,85 @@
-# Fast Clipper
+<div align="center">
+  <img src="assets/fastclipper.png" alt="Fast Clipper Logo" width="110" />
+  <h1>Fast Clipper</h1>
+  <p><strong>Estúdio local-first de clipping 9:16 para lives, tela e VODs — com layout empilhado, troca dinâmica de cena (0-flash) e aprovação humana.</strong></p>
+  <p>
+    <a href="#português">Português</a> ·
+    <a href="#english">English</a> ·
+    <a href="#arquitetura-e-pipeline">Arquitetura</a> ·
+    <a href="#enquadramento-916-e-troca-dinâmica-de-cena">Layout 9:16</a> ·
+    <a href="#como-executar">Como executar</a>
+  </p>
+  <p>
+    <img src="https://img.shields.io/badge/Python-3.11%2B-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python 3.11+" />
+    <img src="https://img.shields.io/badge/FastAPI-Studio%20Local-009688?style=flat-square&logo=fastapi&logoColor=white" alt="FastAPI" />
+    <img src="https://img.shields.io/badge/FFmpeg-Single--Pass%209%3A16-007808?style=flat-square&logo=ffmpeg&logoColor=white" alt="FFmpeg" />
+    <img src="https://img.shields.io/badge/Hardware-CUDA%20%2F%20NVENC%20%2F%20CPU-76B900?style=flat-square&logo=nvidia&logoColor=white" alt="CUDA / NVENC / CPU" />
+  </p>
+</div>
 
-![Ilustração de referência para o projeto Fast Clipper](docs/images/gaming-illustration.jpg)
+<p align="center">
+  <img src="docs/images/studio-vice.png" alt="Fast Clipper Studio — Interface Local (Tema Vice)" width="100%" />
+</p>
 
-[Português](#português) | [English](#english)
+---
 
 ## Português
 
-O **Fast Clipper** é um projeto independente em desenvolvimento para ajudar criadores, editores e equipes a transformar transmissões ao vivo e vídeos longos em clipes curtos, verticais e prontos para revisão.
+O **Fast Clipper** é um estúdio local de corte e edição vertical (**9:16** e **16:9**) pensado para criadores, editores e equipes transformarem **transmissões ao vivo**, **captura de tela** e **VODs** em clipes prontos para publicação — mantendo o controle editorial e a revisão humana.
 
-A ideia é reduzir o tempo entre um momento interessante e um clipe pronto para publicação, mantendo o controle editorial e a possibilidade de corrigir cada resultado. O projeto parte de uma base do **Viral Cutter Classic**, preservado como projeto separado.
+### Principais recursos
 
-### O que queremos construir
+- **Central de Clipping Ao Vivo (YouTube, X/Twitter, Twitch, Kick e Captura de Tela):**
+  - Buffer circular contínuo com trava de segmentos aprovados antes da fila de renderização (evita perda de trecho quando o buffer rotaciona).
+  - Corte instantâneo (`M`), marcação com janela posterior (`+15s` cancelável), auto-clip por picos de áudio ou palavras-chave (*Renderizar direto* ou *Apenas sugerir*) e replay do buffer para ajuste fino (`I`/`O`).
+  - **Gravar tela como fonte** (`ddagrab` / `gdigrab` no Windows e `x11grab` no Linux) com o mesmo fluxo de buffer, atalhos e replay de uma live.
+- **Enquadramento 9:16 com Facecam, HUD protegido e Troca Dinâmica de Cena:**
+  - **Empilhado (`Stacked`)**: facecam no topo (`720px`) + gameplay na base (`1200px`), preservando rosto e HUD.
+  - **Presets salvos por canal** (`LayoutConfigStore` / SQLite) com retângulos de `facecam_rect`, `gameplay_rect` e zonas protegidas de HUD.
+  - **Troca dinâmica de cena (`Stacked ↔ Solo`) em passo único no FFmpeg:** detecta trocas de cena com precisão exata de PTS (`relative_pts_s`), checa via **YuNet ONNX** se o rosto continua na facecam fixa e alterna automaticamente para câmera cheia centralizada no rosto (*Just Chatting*) — validado frame a frame em **29.97 fps (`0-flash`)**.
+  - **Solo 9:16** (alinhamento esquerda/centro/direita ou prioridade facial / falante ativo) e **Encaixar 16:9 (`blur_fit`)**.
+- **Transcrição, legendas e empacotamento local:**
+  - Transcrição via `faster-whisper` (GPU CUDA ou fallback CPU), legendas ASS animadas (`Viral Bounce`, `Minimal Clean`, `Cinema Editorial`), normalização `-14 LUFS`, marca d'água `@canal` e exportação em `.zip` (`.mp4` + `.srt` + `capa.jpg` + copy).
+- **Piloto Automático com fila de aprovação humana (`/aprovacao`):**
+  - Monitora canais autorizados ou pasta de entrada, gera candidatos e só publica após aprovação humana.
 
-- **Lives e vídeos gravados:** acompanhar fontes autorizadas, marcar momentos e preservar o contexto antes e depois de cada evento.
-- **Sugestões assistidas:** investigar sinais como fala, áudio, chat e mudanças visuais para ajudar a encontrar trechos interessantes. As sugestões dependerão de validação humana.
-- **Enquadramento vertical:** criar clipes 9:16 que mantenham pessoas, facecam e gameplay visíveis, com layouts ajustáveis e tela dividida quando necessário.
-- **Revisão e edição:** ajustar início e fim, legendas, títulos e enquadramento; reprocessar um clipe individualmente.
-- **Trabalho em equipe:** organizar usuários, canais, turnos, tarefas e um mapa compartilhado de momentos, com isolamento entre organizações.
-- **Comparação de reações:** associar gravações autorizadas de diferentes criadores ao mesmo acontecimento e montar sequências comparativas.
-- **Distribuição:** planejar conexões com plataformas sociais, publicação com aprovação e acompanhamento de resultados quando as APIs permitirem.
-- **Continuidade:** acompanhar o progresso e retomar trabalhos após interrupções, aproveitando etapas e arquivos válidos.
+---
 
-### Recursos disponíveis no Studio Local (`v0.3`)
+### Enquadramento 9:16 e Troca Dinâmica de Cena
 
-- **Gravar tela como fonte (Windows e Linux/X11):** no Studio, escolha *Gravar tela* na Central ao Vivo para gravar a tela inteira ou uma janela (com áudio opcional) direto no buffer de cortes: `M`, marcação `+15s`, auto-clip e replay `I`/`O` funcionam como em uma live. Implementação própria sobre FFmpeg (`ddagrab` ou `gdigrab` no Windows). O monitor embutido fica desligado nesse modo para evitar o efeito espelho. Áudio do jogo/sistema exige "Mixagem estéreo" (ou capturador virtual) habilitada; jogos em tela cheia exclusiva podem gravar preto, então use modo janela sem bordas.
-- **Central de Clipping Ao Vivo (YouTube, X/Twitter, Twitch e Kick):** monitor de vídeo ao vivo integrado no próprio Studio (`fMP4`), corte instantâneo (`M`), marcação com janela posterior (`+15s` cancelável), auto-clip por picos de áudio ou palavras-chave em dois modos (*Renderizar direto* ou *Apenas sugerir com aprovação humana*), fila em tempo real, replay do buffer para ajuste fino (`I`/`O`) e controle de manter ou descartar clipes.
-- **Formatos e enquadramentos:** exportação em `9:16` (Shorts/Reels/TikTok), `16:9` (YouTube/X) ou ambos simultaneamente, com modos `Solo 9:16` (alinhamento esquerda/centro/direita), `Encaixar 16:9` (fundo desfocado) e `Empilhado (Stacked)` com detecção de facecam, normalização `-14 LUFS` e marca d'água `@canal`.
-- **Transcrição e legendas locais:** transcrição acelerada por GPU CUDA (ou fallback CPU) via `faster-whisper` com estilos ASS animados (`Viral Bounce`, `Minimal Clean`, `Cinema Editorial`) e pacotes `.zip` prontos para publicação (`.mp4` + `.srt` + `capa.jpg` + copy).
+<p align="center">
+  <img src="docs/images/layout-dinamico.svg" alt="Diagrama do enquadramento 9:16 com troca dinâmica de cena (Stacked ↔ Solo)" width="100%" />
+</p>
 
-### Como executar no Windows (1 clique)
+| Modo | Resolução | Quando usar | Destaque técnico |
+| --- | --- | --- | --- |
+| **Empilhado (`stacked`)** | `1080×1920` (`720px` + `1200px`) | Gameplay com facecam fixa | Preserva rosto + gameplay + zonas de HUD por canal |
+| **Troca Dinâmica (`dynamic_scene_switch`)** | `1080×1920` (passo único) | VODs/lives que alternam Gameplay ↔ Just Chatting | Precisão exata de PTS (`0-flash` em 29.97 fps) + `setsar=1` |
+| **Solo (`solo`)** | `1080×1920` | Câmera cheia, podcasts, entrevistas | Prioridade facial (YuNet ONNX) e foco em falante ativo |
+| **Encaixar 16:9 (`blur_fit`)** | `1080×1920` | Cenas panorâmicas sem corte lateral | Vídeo 16:9 central sobre fundo desfocado |
 
-- Dê dois cliques em `iniciar.bat` (ou em `dist\FastClipper\FastClipper.exe`), ou crie o ícone na Área de Trabalho executando `criar_atalho_na_area_de_trabalho.bat`.
+---
+
+### Arquitetura e Pipeline
+
+```mermaid
+flowchart LR
+    A["Fontes\nLive URL · Captura de Tela · VOD"] --> B["Ingestão & Buffer Circular\nSegmentos fMP4 + Trava por corte"]
+    B --> C["Transcrição & Sinais\nWhisper · Picos de Áudio · YuNet"]
+    C --> D["Planejamento de Layout 9:16\nPresets/Canal · SceneDetector (PTS exato)"]
+    D --> E["Render FFmpeg Passo Único\nStacked ↔ Solo · Legendas ASS · -14 LUFS"]
+    E --> F["Revisão Humana\nStudio Local · Fila /aprovacao · Pacote .zip"]
+```
+
+---
+
+### Como executar
+
+#### Windows (1 clique)
+- Execute `iniciar.bat` (ou `dist\FastClipper\FastClipper.exe`), ou crie o atalho na Área de Trabalho com `criar_atalho_na_area_de_trabalho.bat`.
 - Para encerrar o servidor em segundo plano, execute `parar.bat`.
 
-### Ambiente de desenvolvimento e Build (`.exe`)
+#### Ambiente de desenvolvimento e testes
 
 ```bash
 pip install -e ".[dev,transcribe]"
@@ -50,7 +96,7 @@ python tools/build_exe.py --skip-tests
 
 ### Participe
 
-Contribuições são bem-vindas em processamento de vídeo, FFmpeg, Python, análise de cenas, acessibilidade, interface, testes e documentação. Antes de iniciar uma mudança importante, abra uma issue para discutir escopo e compatibilidade.
+Contribuições são bem-vindas em processamento de vídeo, FFmpeg, Python, análise de cenas, acessibilidade, interface, testes e documentação. Antes de iniciar uma mudança grande, abra uma issue para alinharmos escopo e compatibilidade.
 
 Leia o [plano de produto e arquitetura](docs/plano-fast-clipper.md) e a [licença](LICENSE.md). **A licença atual é personalizada e não comercial; não é uma licença open source aprovada pela OSI.**
 
@@ -60,31 +106,36 @@ Use somente conteúdo próprio ou autorizado. Não envie vídeos privados, crede
 
 ## English
 
-**Fast Clipper** is an independent project in development, intended to help creators, editors, and teams turn live streams and long videos into short vertical clips ready for review.
+**Fast Clipper** is a local-first **9:16 / 16:9** video clipping studio built to help creators, editors, and teams turn **live streams**, **screen recordings**, and **VODs** into publish-ready vertical clips — while keeping editorial control and human review.
 
-The goal is to reduce the time between an interesting moment and a clip ready for publication, while keeping editorial control and allowing each result to be corrected. The project starts from a **Viral Cutter Classic** code base, which remains a separate project.
+### What works today
 
-### What we plan to build
+- **Live Clipping Hub (YouTube, X/Twitter, Twitch, Kick & Screen Capture):**
+  - Rolling circular buffer with per-cut segment locking before the render queue so approved clips don't lose segments while waiting for a render slot.
+  - Instant clip (`M`), forward-window bookmark (`+15s`, cancellable), audio/keyword auto-clip (*Auto-render* or *Suggest for human approval*), and buffer replay for fine `I`/`O` trimming.
+  - **Screen capture as a live source** (`ddagrab`/`gdigrab` on Windows, `x11grab` on Linux) sharing the exact same buffer and replay workflow.
+- **9:16 Framing, Per-Channel Presets & Dynamic Scene Switching:**
+  - **Stacked (`stacked`)** 1080×1920 layout (`720px` facecam on top + `1200px` gameplay below) with per-channel saved `facecam_rect`, `gameplay_rect`, and **protected HUD zones**.
+  - **Frame-exact mid-clip layout switching (`Stacked ↔ Solo`):** `SceneDetector` preserves exact `showinfo` `relative_pts_s`, checks via **YuNet ONNX** whether the face stays inside the saved corner `facecam_rect` or expanded into full-cam (*Just Chatting*), and renders a single-pass FFmpeg filter graph — regression-tested frame-by-frame at **29.97 fps with 0 flash frames**.
+  - **Solo 9:16** (left/center/right or face-priority / active speaker) and **Blur Fit (`blur_fit`)**.
+- **Local Transcription, Subtitles & Packaging:**
+  - `faster-whisper` (CUDA GPU or CPU fallback), animated ASS caption presets (`Viral Bounce`, `Minimal Clean`, `Cinema Editorial`), `-14 LUFS` loudness normalization, `@handle` watermark, and `.zip` export bundles (`.mp4` + `.srt` + `capa.jpg` + social copy).
+- **Autopilot with Human Approval Queue (`/aprovacao`):**
+  - Watches authorized channels or an inbox folder, renders candidates, and only publishes after explicit human approval.
 
-- **Live streams and recorded video:** monitor authorized sources, mark moments, and preserve context before and after each event.
-- **Assisted suggestions:** investigate speech, audio, chat, and visual changes to help find interesting moments. Suggestions will require human validation.
-- **Vertical framing:** create 9:16 clips that keep people, facecams, and gameplay visible, with adjustable layouts and split screen when needed.
-- **Review and editing:** adjust clip boundaries, captions, titles, and framing; reprocess individual clips.
-- **Team collaboration:** organize users, channels, shifts, assignments, and a shared moment map, with isolation between organizations.
-- **Reaction comparisons:** associate authorized recordings from different creators with the same event and build comparison sequences.
-- **Distribution:** plan social-platform connections, approval-based publishing, and performance tracking where APIs permit.
-- **Continuity:** show progress and resume interrupted work using valid completed stages and files.
+### Quick start (Dev)
 
-### Project status
-
-**Early-stage project.** This repository contains a code base derived from Viral Cutter Classic and a product proposal. Live capture, multi-user collaboration, publishing, and creator comparisons still need to be implemented and validated. It is not production-ready.
-
-The first planned milestone is to audit the code base, establish reproducible tests, and evaluate authorized recordings of GTA V streams, including gameplay and facecam framing. Those tests are not claimed as completed here.
+```bash
+pip install -e ".[dev,transcribe]"
+python tests/fixtures/gerar_midia_sintetica.py
+python -m pytest -q
+python -m fastclipper.desktop_entry   # opens Studio at http://127.0.0.1:8000
+```
 
 ### Contribute
 
-Contributions are welcome in video processing, FFmpeg, Python, scene analysis, accessibility, interface design, testing, and documentation. Please open an issue before starting a significant change so its scope and compatibility can be discussed.
+Contributions are welcome in FFmpeg pipelines, Python, scene/audio analysis, UI/accessibility, tests, and documentation. Open an issue to discuss larger changes first.
 
-Read the [product and architecture plan](docs/plano-fast-clipper.md) and the [license](LICENSE.md). **The current license is a custom noncommercial license, not an OSI-approved open-source license.**
+See the [product and architecture plan](docs/plano-fast-clipper.md) and [license](LICENSE.md). **The current license is a custom noncommercial license, not an OSI-approved open-source license.**
 
-Use only content you own or are authorized to use. Do not commit private videos, credentials, or personal data. Fast Clipper is independent and is not affiliated with Rockstar Games or Take-Two Interactive.
+Use only content you own or are authorized to clip. Do not commit private videos, credentials, or personal data. Fast Clipper is independent and not affiliated with Rockstar Games or Take-Two Interactive.

@@ -1,0 +1,114 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1400 660" width="1400" height="660" role="img" aria-label="Fast Clipper — Enquadramento 9:16 com troca dinâmica de cena (Stacked ↔ Solo)">
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0B0714"/>
+      <stop offset="100%" stop-color="#130B24"/>
+    </linearGradient>
+    <linearGradient id="pinkCyan" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#EC4899"/>
+      <stop offset="100%" stop-color="#22D3EE"/>
+    </linearGradient>
+    <style>
+      .title { font: 700 28px 'Segoe UI', system-ui, -apple-system, sans-serif; fill: #F8FAFC; }
+      .sub { font: 400 15px 'Segoe UI', system-ui, -apple-system, sans-serif; fill: #A78BFA; }
+      .cardTitle { font: 700 18px 'Segoe UI', system-ui, -apple-system, sans-serif; fill: #F8FAFC; }
+      .cardSubPink { font: 600 13px 'Segoe UI', system-ui, -apple-system, sans-serif; fill: #F472B6; }
+      .cardSubCyan { font: 600 13px 'Segoe UI', system-ui, -apple-system, sans-serif; fill: #67E8F9; }
+      .lbl { font: 700 14px 'Segoe UI', system-ui, -apple-system, sans-serif; }
+      .sm { font: 400 13px 'Segoe UI', system-ui, -apple-system, sans-serif; fill: #CBD5E1; }
+      .foot { font: 500 13px 'Segoe UI', system-ui, -apple-system, sans-serif; fill: #94A3B8; }
+    </style>
+  </defs>
+
+  <!-- Background -->
+  <rect width="1400" height="660" rx="20" fill="url(#bgGrad)"/>
+
+  <!-- Header -->
+  <text x="48" y="54" class="title">Fast Clipper — Enquadramento 9:16 + Troca Dinâmica de Cena</text>
+  <text x="48" y="82" class="sub">Grafo FFmpeg em passo único  ·  Stacked (Gameplay + Facecam + HUD protegido)  ↔  Solo Câmera Cheia (Just Chatting)  ·  0-flash @ 29.97 fps</text>
+  <rect x="48" y="96" width="1304" height="2" rx="1" fill="url(#pinkCyan)" opacity="0.45"/>
+
+  <!-- Card 1: 16:9 Source -->
+  <rect x="48" y="120" width="512" height="470" rx="18" fill="#161026" stroke="#3B2A66" stroke-width="2"/>
+  <text x="72" y="156" class="cardTitle">1. Origem 16:9 (Live / Tela / VOD)</text>
+  <text x="72" y="177" class="cardSubPink">Preset salvo por canal (LayoutConfigStore)</text>
+
+  <!-- 16:9 Screen -->
+  <rect x="72" y="194" width="464" height="261" rx="10" fill="#1E1B3A" stroke="#4C3D7A" stroke-width="2"/>
+  <!-- Subtle Grid -->
+  <g stroke="#29234E" stroke-width="1">
+    <line x1="149" y1="195" x2="149" y2="454"/>
+    <line x1="226" y1="195" x2="226" y2="454"/>
+    <line x1="304" y1="195" x2="304" y2="454"/>
+    <line x1="381" y1="195" x2="381" y2="454"/>
+    <line x1="458" y1="195" x2="458" y2="454"/>
+    <line x1="73" y1="259" x2="535" y2="259"/>
+    <line x1="73" y1="324" x2="535" y2="324"/>
+    <line x1="73" y1="389" x2="535" y2="389"/>
+  </g>
+  <text x="304" y="330" text-anchor="middle" class="cardTitle" fill="#94A3B8" opacity="0.85">GAMEPLAY 16:9</text>
+
+  <!-- Facecam Rect -->
+  <rect x="88" y="210" width="140" height="96" rx="8" fill="#3B174A" stroke="#EC4899" stroke-width="2.5"/>
+  <text x="158" y="252" text-anchor="middle" class="lbl" fill="#FBCFE8">facecam_rect</text>
+  <text x="158" y="274" text-anchor="middle" class="sm" fill="#F472B6">câmera de canto</text>
+
+  <!-- HUD Protected Zone -->
+  <rect x="88" y="388" width="156" height="52" rx="6" fill="#102E38" stroke="#22D3EE" stroke-width="2"/>
+  <text x="166" y="419" text-anchor="middle" class="lbl" fill="#67E8F9">HUD protegido</text>
+
+  <!-- Bullet notes Card 1 -->
+  <text x="72" y="484" class="sm">• SceneDetector captura cortes com precisão exata de PTS (relative_pts_s)</text>
+  <text x="72" y="510" class="sm">• YuNet valida se o rosto continua dentro da facecam_rect</text>
+  <text x="72" y="536" class="sm">• Se o rosto ocupa o quadro principal → alterna p/ Solo câmera cheia</text>
+  <text x="72" y="562" class="sm">• Segmentos iguais são fundidos (zero overhead em cenas estáveis)</text>
+
+  <!-- Arrow 1 -> 2 -->
+  <line x1="572" y1="348" x2="624" y2="348" stroke="#EC4899" stroke-width="4" stroke-linecap="round"/>
+  <polygon points="622,338 642,348 622,358" fill="#EC4899"/>
+
+  <!-- Card 2: Stacked 9:16 -->
+  <rect x="650" y="120" width="312" height="470" rx="18" fill="#161026" stroke="#EC4899" stroke-width="2"/>
+  <text x="674" y="156" class="cardTitle">2. Cena Gameplay</text>
+  <text x="674" y="177" class="cardSubPink">STACKED · 1080 × 1920</text>
+
+  <!-- Phone Frame 1 -->
+  <rect x="706" y="196" width="200" height="366" rx="22" fill="#090612" stroke="#64748B" stroke-width="2"/>
+  <rect x="712" y="202" width="188" height="130" rx="14" fill="#3B174A" stroke="#EC4899" stroke-width="2"/>
+  <text x="806" y="262" text-anchor="middle" class="lbl" fill="#FBCFE8">FACECAM</text>
+  <text x="806" y="284" text-anchor="middle" class="sm" fill="#F472B6">1080 × 720</text>
+
+  <rect x="712" y="338" width="188" height="218" rx="14" fill="#1E1B3A" stroke="#22D3EE" stroke-width="2"/>
+  <text x="806" y="424" text-anchor="middle" class="lbl" fill="#E2E8F0">GAMEPLAY</text>
+  <text x="806" y="446" text-anchor="middle" class="sm" fill="#67E8F9">1080 × 1200</text>
+
+  <!-- Subtitle Pill 1 -->
+  <rect x="734" y="498" width="144" height="32" rx="8" fill="#FACC15"/>
+  <text x="806" y="519" text-anchor="middle" class="lbl" fill="#0F172A">LEGENDA ASS</text>
+
+  <!-- Bidirectional Arrow 2 <-> 3 -->
+  <line x1="976" y1="348" x2="1028" y2="348" stroke="#22D3EE" stroke-width="4" stroke-linecap="round"/>
+  <polygon points="1026,338 1044,348 1026,358" fill="#22D3EE"/>
+  <polygon points="978,338 960,348 978,358" fill="#22D3EE"/>
+  <text x="1002" y="328" text-anchor="middle" class="lbl" fill="#67E8F9">0-flash</text>
+
+  <!-- Card 3: Solo Full-Cam 9:16 -->
+  <rect x="1048" y="120" width="304" height="470" rx="18" fill="#161026" stroke="#22D3EE" stroke-width="2"/>
+  <text x="1072" y="156" class="cardTitle">3. Cena Just Chatting</text>
+  <text x="1072" y="177" class="cardSubCyan">SOLO · 1080 × 1920</text>
+
+  <!-- Phone Frame 2 -->
+  <rect x="1100" y="196" width="200" height="366" rx="22" fill="#090612" stroke="#64748B" stroke-width="2"/>
+  <rect x="1106" y="202" width="188" height="354" rx="14" fill="#122B3A" stroke="#22D3EE" stroke-width="2"/>
+  <circle cx="1200" cy="316" r="46" fill="#164E63" stroke="#22D3EE" stroke-width="2.5"/>
+  <text x="1200" y="321" text-anchor="middle" class="lbl" fill="#CFFAFE">ROSTO</text>
+  <text x="1200" y="394" text-anchor="middle" class="lbl" fill="#E2E8F0">Foco centralizado</text>
+  <text x="1200" y="416" text-anchor="middle" class="sm" fill="#67E8F9">1080 × 1920</text>
+
+  <!-- Subtitle Pill 2 -->
+  <rect x="1128" y="498" width="144" height="32" rx="8" fill="#FACC15"/>
+  <text x="1200" y="519" text-anchor="middle" class="lbl" fill="#0F172A">LEGENDA ASS</text>
+
+  <!-- Footer -->
+  <text x="48" y="630" class="foot">Áudio 0:a? mantido em sincronia  ·  setsar=1 em todos os segmentos  ·  Validado frame a frame em 29.97 fps (tests/test_dynamic_layout.py)</text>
+</svg>
