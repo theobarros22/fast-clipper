@@ -11,9 +11,11 @@ import logging
 import re
 import shutil
 import subprocess
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
+
+from fastclipper.layouts.config import LayoutMode, Rectangle
 
 logger = logging.getLogger(__name__)
 
@@ -22,6 +24,76 @@ logger = logging.getLogger(__name__)
 class SceneCut:
     timestamp_s: float
     score: float
+
+
+@dataclass
+class SceneLayoutSegment:
+    """Segmento contínuo de um clipe com seu modo de layout 9:16 definido."""
+
+    start_s: float  # relativo ao início do clipe (0.0 .. duration_s)
+    end_s: float
+    mode: LayoutMode
+    focus_center_x_ratio: Optional[float] = None
+    reason: str = ""
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "start_s": round(float(self.start_s), 3),
+            "end_s": round(float(self.end_s), 3),
+            "mode": self.mode.value,
+            "focus_center_x_ratio": (
+                round(float(self.focus_center_x_ratio), 4)
+                if self.focus_center_x_ratio is not None
+                else None
+            ),
+            "reason": self.reason,
+        }
+
+
+def classify_scene_mode(
+    faces: List[Dict[str, Any]],
+    facecam_rect: Rectangle,
+    source_w: int,
+    source_h: int,
+) -> Tuple[LayoutMode, Optional[float], str]:
+    """Classifica se um frame corresponde a gameplay com facecam fixa (STACKED) ou câmera cheia (SOLO).
+
+    Retorna `(mode, focus_center_x_ratio, reason)`.
+    """
+    if not faces:
+        return LayoutMode.STACKED, None, "sem rosto detectado: mantendo empilhado"
+
+    primary = faces[0]
+    bbox = primary.get("bbox") or {}
+    fx = float(bbox.get("x", 0.0))
+    fy = float(bbox.get("y", 0.0))
+    fw = float(bbox.get("w", 0.0))
+    fh = float(bbox.get("h", 0.0))
+    if fw <= 0.0 or fh <= 0.0:
+        return LayoutMode.STACKED, None, "rosto sem dimensões válidas: mantendo empilhado"
+
+    cx = fx + fw / 2.0
+    cy = fy + fh / 2.0
+
+    # Margem de 15% em torno do retângulo de facecam para tolerar leves movimentos do streamer
+    margin_x = facecam_rect.w * 0.15
+    margin_y = facecam_rect.h * 0.15
+    inside_facecam = (
+        (facecam_rect.x - margin_x) <= cx <= (facecam_rect.x + facecam_rect.w + margin_x)
+        and (facecam_rect.y - margin_y) <= cy <= (facecam_rect.y + facecam_rect.h + margin_y)
+    )
+
+    area_ratio = float(primary.get("area_ratio") or ((fw * fh) / max(1.0, float(source_w * source_h))))
+    height_ratio = fh / max(1.0, float(source_h))
+    bigger_than_cam = fh > (facecam_rect.h * 1.15) or (area_ratio >= 0.045 and height_ratio >= 0.22)
+
+    focus_x = float(primary.get("center_x_ratio") if primary.get("center_x_ratio") is not None else (cx / max(1.0, float(source_w))))
+    focus_x = max(0.0, min(1.0, focus_x))
+
+    if not inside_facecam or bigger_than_cam:
+        return LayoutMode.SOLO, focus_x, "cena em câmera cheia detectada (Just Chatting)"
+
+    return LayoutMode.STACKED, None, "rosto na facecam fixa (gameplay empilhado)"
 
 
 class SceneDetector:
@@ -114,3 +186,112 @@ class SceneDetector:
             "cuts": [{"timestamp_s": c.timestamp_s, "score": c.score} for c in cortes],
             "reason": motivo,
         }
+
+    def plan_dynamic_layout_segments(
+        self,
+        video_path: str | Path,
+        start_s: float,
+        duration_s: float,
+        facecam_rect: Rectangle,
+        source_w: int,
+        source_h: int,
+        threshold: Optional[float] = None,
+        min_segment_s: float = 0.6,
+        frame_classifier: Optional[Callable[[float], Tuple[LayoutMode, Optional[float], str]]] = None,
+    ) -> List[SceneLayoutSegment]:
+        """Divide um clipe por trocas de cena e decide STACKED vs SOLO para cada segmento.
+
+        Segmentos consecutivos com o mesmo modo (e foco próximo) são fundidos para evitar
+        cortes desnecessários no grafo FFmpeg.
+        """
+        dur = max(0.1, float(duration_s))
+        cuts = self.detect_cuts(video_path, start_s=start_s, duration_s=dur, threshold=threshold)
+
+        # Converte timestamps absolutos em fronteiras relativas [0.0 .. dur]
+        boundaries: List[float] = [0.0]
+        for cut in cuts:
+            rel = round(float(cut.timestamp_s) - float(start_s), 3)
+            if rel - boundaries[-1] >= min_segment_s and (dur - rel) >= min_segment_s:
+                boundaries.append(rel)
+        boundaries.append(round(dur, 3))
+
+        classifier = frame_classifier
+        if classifier is None:
+            classifier = self._build_frame_classifier(
+                video_path=video_path,
+                facecam_rect=facecam_rect,
+                source_w=source_w,
+                source_h=source_h,
+            )
+
+        raw_segments: List[SceneLayoutSegment] = []
+        for seg_start, seg_end in zip(boundaries[:-1], boundaries[1:]):
+            abs_mid = float(start_s) + (seg_start + seg_end) / 2.0
+            try:
+                mode, focus_x, reason = classifier(abs_mid)
+            except Exception as exc:
+                logger.warning("Falha ao classificar cena em %.2fs (%s); mantendo empilhado.", abs_mid, exc)
+                mode, focus_x, reason = LayoutMode.STACKED, None, "fallback empilhado"
+            raw_segments.append(
+                SceneLayoutSegment(
+                    start_s=seg_start,
+                    end_s=seg_end,
+                    mode=mode,
+                    focus_center_x_ratio=focus_x,
+                    reason=reason,
+                )
+            )
+
+        # Funde segmentos vizinhos com o mesmo layout
+        merged: List[SceneLayoutSegment] = []
+        for seg in raw_segments:
+            if merged and merged[-1].mode == seg.mode:
+                same_focus = (
+                    seg.mode != LayoutMode.SOLO
+                    or merged[-1].focus_center_x_ratio is None
+                    or seg.focus_center_x_ratio is None
+                    or abs(merged[-1].focus_center_x_ratio - seg.focus_center_x_ratio) < 0.08
+                )
+                if same_focus:
+                    merged[-1].end_s = seg.end_s
+                    continue
+            merged.append(seg)
+
+        return merged
+
+    def _build_frame_classifier(
+        self,
+        video_path: str | Path,
+        facecam_rect: Rectangle,
+        source_w: int,
+        source_h: int,
+    ) -> Callable[[float], Tuple[LayoutMode, Optional[float], str]]:
+        from fastclipper.layouts.facecam_detector import FacecamDetector
+
+        detector = FacecamDetector()
+        vpath = str(video_path)
+
+        def _classify(abs_timestamp_s: float) -> Tuple[LayoutMode, Optional[float], str]:
+            try:
+                import cv2  # type: ignore
+            except ImportError:
+                return LayoutMode.STACKED, None, "OpenCV indisponível: mantendo empilhado"
+
+            cap = cv2.VideoCapture(vpath)
+            try:
+                cap.set(cv2.CAP_PROP_POS_MSEC, max(0.0, abs_timestamp_s * 1000.0))
+                ok, frame = cap.read()
+                if not ok or frame is None:
+                    return LayoutMode.STACKED, None, "frame indisponível: mantendo empilhado"
+            finally:
+                cap.release()
+
+            faces = detector.detect_faces_in_frame(
+                frame,
+                source_w=source_w,
+                source_h=source_h,
+                include_thumbnails=False,
+            )
+            return classify_scene_mode(faces, facecam_rect, source_w, source_h)
+
+        return _classify

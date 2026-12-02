@@ -7,12 +7,24 @@ de HUD por canal, com histórico versionado e validação de limites.
 
 import json
 import logging
+import re
+import shutil
 from dataclasses import asdict, dataclass, field
 from enum import Enum
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 logger = logging.getLogger(__name__)
+_SAFE_CHANNEL_RE = re.compile(r"[^a-zA-Z0-9._-]+")
+
+
+def sanitize_channel_id(channel_id: str) -> str:
+    """Normaliza o identificador do canal para uso seguro em caminho de arquivo."""
+    raw = str(channel_id or "").strip()
+    cleaned = _SAFE_CHANNEL_RE.sub("_", raw).strip("._-")
+    if not cleaned:
+        raise ValueError("channel_id inválido: informe letras ou números.")
+    return cleaned[:64]
 
 
 class LayoutMode(str, Enum):
@@ -122,13 +134,16 @@ class LayoutConfigStore:
         self.base_dir = Path(base_dir)
         self.base_dir.mkdir(parents=True, exist_ok=True)
 
-    def _channel_dir(self, channel_id: str) -> Path:
-        p = self.base_dir / channel_id
-        p.mkdir(parents=True, exist_ok=True)
+    def _channel_dir(self, channel_id: str, create: bool = True) -> Path:
+        safe_id = sanitize_channel_id(channel_id)
+        p = self.base_dir / safe_id
+        if create:
+            p.mkdir(parents=True, exist_ok=True)
         return p
 
     def save_config(self, config: ChannelLayoutConfig) -> ChannelLayoutConfig:
-        cdir = self._channel_dir(config.channel_id)
+        config.channel_id = sanitize_channel_id(config.channel_id)
+        cdir = self._channel_dir(config.channel_id, create=True)
         latest_file = cdir / "latest.json"
 
         # Calcula a próxima versão se for 1 ou se já houver versões existentes
@@ -141,7 +156,7 @@ class LayoutConfigStore:
                 pass
 
         config.version = versao
-        dados_json = json.dumps(config.to_dict(), indent=2)
+        dados_json = json.dumps(config.to_dict(), indent=2, ensure_ascii=False)
 
         # Salva versão específica e latest
         version_file = cdir / f"v{versao}.json"
@@ -151,7 +166,12 @@ class LayoutConfigStore:
         return config
 
     def get_config(self, channel_id: str, version: Optional[int] = None) -> Optional[ChannelLayoutConfig]:
-        cdir = self._channel_dir(channel_id)
+        try:
+            cdir = self._channel_dir(channel_id, create=False)
+        except ValueError:
+            return None
+        if not cdir.is_dir():
+            return None
         if version is not None:
             v_file = cdir / f"v{version}.json"
             if v_file.is_file():
@@ -163,8 +183,42 @@ class LayoutConfigStore:
             return ChannelLayoutConfig.from_dict(json.loads(latest_file.read_text(encoding="utf-8")))
         return None
 
+    def list_channels(self) -> List[ChannelLayoutConfig]:
+        """Lista a versão mais recente de todos os presets de canal salvos."""
+        configs: List[ChannelLayoutConfig] = []
+        if not self.base_dir.is_dir():
+            return configs
+        for cdir in sorted(self.base_dir.iterdir(), key=lambda p: p.name.lower()):
+            if not cdir.is_dir():
+                continue
+            latest_file = cdir / "latest.json"
+            if not latest_file.is_file():
+                continue
+            try:
+                configs.append(ChannelLayoutConfig.from_dict(json.loads(latest_file.read_text(encoding="utf-8"))))
+            except Exception as exc:
+                logger.warning("Preset de canal ignorado (%s): %s", cdir.name, exc)
+        return configs
+
+    def delete_channel(self, channel_id: str) -> bool:
+        """Remove todos os arquivos de preset do canal informado."""
+        try:
+            cdir = self._channel_dir(channel_id, create=False)
+        except ValueError:
+            return False
+        if not cdir.is_dir():
+            return False
+        shutil.rmtree(cdir, ignore_errors=False)
+        logger.info("Preset de layout removido para o canal %s", cdir.name)
+        return True
+
     def list_versions(self, channel_id: str) -> List[int]:
-        cdir = self._channel_dir(channel_id)
+        try:
+            cdir = self._channel_dir(channel_id, create=False)
+        except ValueError:
+            return []
+        if not cdir.is_dir():
+            return []
         versoes = []
         for f in cdir.glob("v*.json"):
             try:

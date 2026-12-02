@@ -819,6 +819,15 @@
                     <div class="chips" style="margin-bottom:10px;">
                         <button type="button" id="btn-extract-frame" class="chip">Extrair frame e detectar facecam</button>
                         <button type="button" id="btn-preview-916" class="chip">Pré-visualizar 9:16</button>
+                        <button type="button" id="btn-analyze-scenes" class="chip">Analisar trocas de cena</button>
+                    </div>
+
+                    <div style="margin-bottom:10px;">
+                        <label style="display:flex; align-items:center; gap:8px; font-size:12.5px; color:var(--text); cursor:pointer;">
+                            <input type="checkbox" id="dynamic-scene-switch" checked>
+                            <span>Trocar layout automaticamente em mudanças de cena (Gameplay empilhado ↔ Câmera cheia / Just Chatting)</span>
+                        </label>
+                        <div id="scene-segments-info" style="display:none; margin-top:6px; font-size:12px; color:var(--sub);"></div>
                     </div>
 
                     <div id="facecam-canvas-wrap" style="display:none; margin-bottom:10px;">
@@ -2500,6 +2509,7 @@ http://127.0.0.1:8000/docs</div>
                         layout: currentLayout,
                         facecam_rect: currentLayout === 'stacked' ? getFacecamRect() : null,
                         stacked_facecam_height: getSafeFacecamHeight(),
+                        dynamic_scene_switch: currentLayout === 'stacked' && !!(document.getElementById('dynamic-scene-switch') && document.getElementById('dynamic-scene-switch').checked),
                         aspect_ratio: document.getElementById('aspect_ratio').value,
                         solo_align: document.getElementById('solo_align').value,
                         face_priority_mode: document.getElementById('face_priority_mode') ? document.getElementById('face_priority_mode').value : 'auto_speaker',
@@ -2589,6 +2599,7 @@ http://127.0.0.1:8000/docs</div>
                         layout: currentLayout,
                         facecam_rect: currentLayout === 'stacked' ? getFacecamRect() : null,
                         stacked_facecam_height: getSafeFacecamHeight(),
+                        dynamic_scene_switch: currentLayout === 'stacked' && !!(document.getElementById('dynamic-scene-switch') && document.getElementById('dynamic-scene-switch').checked),
                         aspect_ratio: document.getElementById('aspect_ratio').value,
                         solo_align: document.getElementById('solo_align').value,
                         face_priority_mode: document.getElementById('face_priority_mode') ? document.getElementById('face_priority_mode').value : 'auto_speaker',
@@ -2938,6 +2949,42 @@ http://127.0.0.1:8000/docs</div>
             });
             document.getElementById('btn-extract-frame').addEventListener('click', loadSourcePreview);
             document.getElementById('btn-preview-916').addEventListener('click', previewLayout916);
+            document.getElementById('btn-analyze-scenes').addEventListener('click', async () => {
+                const videoPath = (document.getElementById('video_path').value || '').trim();
+                const inicioS = parseFloat(document.getElementById('inicio_s').value || '0');
+                const fimS = parseFloat(document.getElementById('fim_s').value || '0');
+                const infoEl = document.getElementById('scene-segments-info');
+                if (!videoPath || !(fimS > inicioS)) {
+                    setStatus('Selecione o vídeo e o intervalo do corte antes de analisar cenas.', 'err');
+                    return;
+                }
+                setStatus('Analisando trocas de cena no intervalo do corte...', 'busy');
+                try {
+                    const data = await apiJson('/api/v1/studio/layouts/analyze-scenes', {
+                        method: 'POST',
+                        body: JSON.stringify({
+                            video_path: videoPath,
+                            inicio_s: inicioS,
+                            fim_s: fimS,
+                            facecam_rect: getFacecamRect(),
+                        }),
+                    });
+                    const segs = Array.isArray(data.segments) ? data.segments : [];
+                    const resumo = segs.map(s => {
+                        const modo = s.mode === 'solo' ? 'Câmera cheia' : 'Empilhado';
+                        return `${s.start_s.toFixed(1)}s–${s.end_s.toFixed(1)}s: ${modo}`;
+                    }).join(' · ');
+                    if (infoEl) {
+                        infoEl.textContent = data.has_switch
+                            ? `Troca de cena detectada: ${resumo}`
+                            : `Cena estável (${resumo || 'Empilhado'})`;
+                        infoEl.style.display = 'block';
+                    }
+                    setStatus(data.has_switch ? 'Trocas de cena detectadas e prontas para alternância automática.' : 'Nenhuma mudança de layout necessária neste trecho.', 'idle');
+                } catch (err) {
+                    setStatus(`Erro ao analisar cenas: ${err.message}`, 'err');
+                }
+            });
             document.getElementById('btn-transcribe').addEventListener('click', transcribeVideo);
             document.getElementById('btn-render-action').addEventListener('click', renderClipNow);
             document.getElementById('btn-cancel-action').addEventListener('click', cancelActiveRender);

@@ -159,6 +159,86 @@ class LayoutEngine:
         )
         return filtro_complexo
 
+    def build_segmented_filter_graph(
+        self,
+        config: ChannelLayoutConfig,
+        source_w: int,
+        source_h: int,
+        segments: List[Any],
+    ) -> str:
+        """Gera um filtro complexo FFmpeg em passo único que alterna layout (STACKED/SOLO) por segmento.
+
+        Cada segmento produz um stream de `target_w x target_h` e todos são concatenados em `[outv]`,
+        mantendo o áudio original sincronizado em `0:a?`.
+        """
+        if not segments:
+            return self.build_filter_graph(config, source_w, source_h)
+
+        target_w = config.target_width
+        target_h = config.target_height
+        n = len(segments)
+
+        parts: List[str] = []
+        if n > 1:
+            in_labels = "".join(f"[in{i}]" for i in range(n))
+            parts.append(f"[0:v]split={n}{in_labels}")
+
+        fc = config.facecam_rect.clamp(source_w, source_h) if config.facecam_rect is not None else None
+        h_cam = config.stacked_facecam_height
+        h_game = target_h - h_cam
+        if config.gameplay_rect:
+            gp = config.gameplay_rect.clamp(source_w, source_h)
+            crop_game = f"crop={gp.w}:{gp.h}:{gp.x}:{gp.y}"
+        else:
+            crop_game = f"crop={source_w}:{source_h}:0:0"
+
+        seg_labels: List[str] = []
+        for idx, seg in enumerate(segments):
+            src_label = f"[in{idx}]" if n > 1 else "[0:v]"
+            out_label = f"[seg{idx}]" if n > 1 else "[outv]"
+            seg_labels.append(out_label)
+
+            start_s = max(0.0, float(seg.start_s))
+            end_s = max(start_s + 0.05, float(seg.end_s))
+            trim_expr = f"trim=start={start_s:.3f}:end={end_s:.3f},setpts=PTS-STARTPTS" if n > 1 else "setpts=PTS-STARTPTS"
+
+            seg_mode = seg.mode if isinstance(seg.mode, LayoutMode) else LayoutMode(str(seg.mode))
+            if seg_mode == LayoutMode.STACKED and fc is not None:
+                parts.append(
+                    f"{src_label}{trim_expr},split=2[s{idx}c][s{idx}g]; "
+                    f"[s{idx}c]crop={fc.w}:{fc.h}:{fc.x}:{fc.y},"
+                    f"scale={target_w}:{h_cam}:force_original_aspect_ratio=increase,"
+                    f"crop={target_w}:{h_cam}[cam{idx}]; "
+                    f"[s{idx}g]{crop_game},"
+                    f"scale={target_w}:{h_game}:force_original_aspect_ratio=increase,"
+                    f"crop={target_w}:{h_game}[game{idx}]; "
+                    f"[cam{idx}][game{idx}]vstack=inputs=2,setsar=1{out_label}"
+                )
+            else:
+                focus_x = getattr(seg, "focus_center_x_ratio", None)
+                if target_h > target_w and source_w > source_h:
+                    crop_w = max(2, int(round(source_h * target_w / target_h)))
+                    crop_w = min(source_w, crop_w - (crop_w % 2))
+                    max_x = max(0, source_w - crop_w)
+                    ratio = 0.5 if focus_x is None else max(0.0, min(1.0, float(focus_x)))
+                    crop_x = int(round(max(0.0, min(float(max_x), source_w * ratio - crop_w / 2.0))))
+                    solo_chain = (
+                        f"crop={crop_w}:{source_h}:{crop_x}:0,"
+                        f"scale={target_w}:{target_h}:force_original_aspect_ratio=increase,"
+                        f"crop={target_w}:{target_h},setsar=1"
+                    )
+                else:
+                    solo_chain = (
+                        f"scale={target_w}:{target_h}:force_original_aspect_ratio=increase,"
+                        f"crop={target_w}:{target_h},setsar=1"
+                    )
+                parts.append(f"{src_label}{trim_expr},{solo_chain}{out_label}")
+
+        if n > 1:
+            parts.append(f"{''.join(seg_labels)}concat=n={n}:v=1:a=0[outv]")
+
+        return "; ".join(parts)
+
     def generate_preview(
         self,
         video_path: str | Path,

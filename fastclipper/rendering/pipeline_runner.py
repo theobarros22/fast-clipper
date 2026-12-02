@@ -324,6 +324,7 @@ class PipelineRunner:
             error_out=ffmpeg_errors,
             solo_align=effective_solo_align,
             focus_center_x_ratio=focus_center_x_ratio,
+            dynamic_scene_switch=bool(params.get("dynamic_scene_switch", False)),
         )
 
         if not render_ok or not caminho_saida.exists():
@@ -506,6 +507,7 @@ class PipelineRunner:
         error_out: Optional[List[str]] = None,
         solo_align: str = "center",
         focus_center_x_ratio: Optional[float] = None,
+        dynamic_scene_switch: bool = False,
     ) -> bool:
         """Renderiza via núcleo unificado render_core com suporte a layout 9:16 e legenda ASS."""
         return render_vertical_ffmpeg(
@@ -526,6 +528,7 @@ class PipelineRunner:
             error_out=error_out,
             solo_align=solo_align,
             focus_center_x_ratio=focus_center_x_ratio,
+            dynamic_scene_switch=dynamic_scene_switch,
         )
 
     def _parse_subtitles_data(

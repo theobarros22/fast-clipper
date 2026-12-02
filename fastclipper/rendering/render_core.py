@@ -43,6 +43,8 @@ def render_vertical_ffmpeg(
     error_out: Optional[List[str]] = None,
     solo_align: str = "center",
     focus_center_x_ratio: Optional[float] = None,
+    dynamic_scene_switch: bool = False,
+    layout_segments: Optional[List[object]] = None,
 ) -> bool:
     """Executa um único passo FFmpeg para corte, layout 9:16 e queima opcional de legenda ASS."""
     if not source_path and not concat_file:
@@ -83,6 +85,40 @@ def render_vertical_ffmpeg(
             eff_mode == LayoutMode.BLUR_FIT
             or (eff_mode == LayoutMode.STACKED and layout_config.facecam_rect is not None)
         )
+
+        # Troca dinâmica de layout no meio do clipe (ex.: gameplay empilhado <-> Just Chatting câmera cheia)
+        resolved_segments = list(layout_segments) if layout_segments else []
+        if (
+            not resolved_segments
+            and dynamic_scene_switch
+            and source_path is not None
+            and eff_mode == LayoutMode.STACKED
+            and layout_config.facecam_rect is not None
+        ):
+            try:
+                from fastclipper.layouts.scene_detector import SceneDetector
+
+                detector = SceneDetector(ffmpeg_bin=ffmpeg_bin)
+                resolved_segments = detector.plan_dynamic_layout_segments(
+                    video_path=source_path,
+                    start_s=start_s,
+                    duration_s=duration_s,
+                    facecam_rect=layout_config.facecam_rect,
+                    source_w=source_w,
+                    source_h=source_h,
+                )
+            except Exception as exc:
+                logger.warning("Troca dinâmica de cena indisponível (%s); usando layout fixo.", exc)
+                resolved_segments = []
+
+        if resolved_segments and (
+            len(resolved_segments) > 1
+            or getattr(resolved_segments[0], "mode", None) != eff_mode
+        ):
+            filtro_base = layout_engine.build_segmented_filter_graph(
+                layout_config, source_w, source_h, resolved_segments
+            )
+            is_stacked = True
         if (
             not is_stacked
             and layout_config.gameplay_rect is None

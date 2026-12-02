@@ -265,6 +265,7 @@ class StudioRenderRequest(BaseModel):
     enhance_voice: bool = False
     normalize_audio: bool = False
     watermark_text: Optional[str] = None
+    dynamic_scene_switch: bool = False
 
     @field_validator("stacked_facecam_height")
     @classmethod
@@ -427,6 +428,20 @@ class PreviewFrameRequest(BaseModel):
     detect_facecam: bool = True
 
 
+class AnalyzeScenesRequest(BaseModel):
+    video_path: str
+    inicio_s: float = Field(ge=0.0)
+    fim_s: float = Field(gt=0.0)
+    facecam_rect: Dict[str, int]
+    threshold: float = Field(0.35, ge=0.05, le=0.95)
+
+    @model_validator(mode="after")
+    def _val_bounds(self) -> "AnalyzeScenesRequest":
+        if self.fim_s <= self.inicio_s:
+            raise ValueError("fim_s deve ser maior que inicio_s.")
+        return self
+
+
 class PreviewLayoutRequest(BaseModel):
     video_path: str
     timestamp_s: float = 0.0
@@ -484,6 +499,7 @@ class BatchRenderRequest(BaseModel):
     enhance_voice: bool = False
     normalize_audio: bool = False
     watermark_text: Optional[str] = None
+    dynamic_scene_switch: bool = False
 
     @field_validator("stacked_facecam_height")
     @classmethod
@@ -1143,6 +1159,43 @@ def studio_preview_layout(req: PreviewLayoutRequest):
     return {"image_url": f"/api/v1/studio/preview-image/{img_name}"}
 
 
+@app.post("/api/v1/studio/layouts/analyze-scenes", tags=["Studio"])
+def studio_analyze_scene_layouts(req: AnalyzeScenesRequest):
+    """Analisa trocas de cena no intervalo do clipe e planeja segmentos STACKED vs SOLO."""
+    safe_path = validate_input_path(req.video_path)
+    try:
+        fc = Rectangle(**req.facecam_rect)
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail=f"Retângulo de facecam inválido: {exc}")
+
+    from fastclipper.layouts.scene_detector import SceneDetector
+
+    engine = LayoutEngine()
+    try:
+        source_w, source_h = engine.get_source_dimensions(safe_path)
+        detector = SceneDetector()
+        segments = detector.plan_dynamic_layout_segments(
+            video_path=safe_path,
+            start_s=req.inicio_s,
+            duration_s=req.fim_s - req.inicio_s,
+            facecam_rect=fc,
+            source_w=source_w,
+            source_h=source_h,
+            threshold=req.threshold,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    seg_dicts = [s.to_dict() for s in segments]
+    modes = {s["mode"] for s in seg_dicts}
+    return {
+        "segments": seg_dicts,
+        "has_switch": len(seg_dicts) > 1 or ("solo" in modes),
+        "source_width": source_w,
+        "source_height": source_h,
+    }
+
+
 @app.get("/api/v1/studio/preview-image/{filename}", tags=["Studio"])
 def studio_get_preview_image(filename: str):
     """Serve uma imagem de prévia gerada pelo Studio."""
@@ -1272,6 +1325,7 @@ def studio_render_batch(req: BatchRenderRequest, background_tasks: BackgroundTas
             "enhance_voice": req.enhance_voice,
             "normalize_audio": req.normalize_audio,
             "watermark_text": req.watermark_text,
+            "dynamic_scene_switch": req.dynamic_scene_switch,
         }
         job = durable_queue.enqueue(
             org_id="org_default",
@@ -1687,6 +1741,7 @@ def render_studio_clip_immediate(req: StudioRenderRequest):
         "enhance_voice": req.enhance_voice,
         "normalize_audio": req.normalize_audio,
         "watermark_text": req.watermark_text,
+        "dynamic_scene_switch": req.dynamic_scene_switch,
     }
 
     try:
