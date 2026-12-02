@@ -266,3 +266,97 @@ def test_live_control_flow_preview_suggestions_replay_and_discard(tmp_path):
         assert len(session.get_status()["recent_clips"]) == 0
     finally:
         session.stop()
+
+
+def test_suggestion_buffer_expiration_and_2s_rollback_warning(tmp_path):
+    """Indica antes da exportação quando os fotogramas ou a margem de -2s já saíram do buffer."""
+    import shutil
+    from fastclipper.ingest.buffer import SegmentedBuffer
+
+    if not FIXTURE_VIDEO.exists():
+        pytest.skip("Fixture sintética não gerada.")
+    src_video = FIXTURE_VIDEO
+    seg_dir = tmp_path / "live_exp" / "segments"
+    seg_dir.mkdir(parents=True, exist_ok=True)
+    # Cria 3 segmentos sintéticos de 4s cada: [0..4], [4..8], [8..12]
+    buf = SegmentedBuffer(buffer_dir=seg_dir, stream_id="exp_test", retention_seconds=60.0)
+    for idx in range(3):
+        seg_file = seg_dir / f"seg_{idx:05d}.ts"
+        shutil.copyfile(src_video, seg_file)
+        buf.add_segment(
+            segment_id=idx,
+            filename=seg_file.name,
+            timestamp_inicio=idx * 4.0,
+            timestamp_fim=(idx + 1) * 4.0,
+        )
+
+    session = LiveClipSession(
+        session_id="exp_test",
+        url="https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+        session_dir=tmp_path / "live_exp",
+        pipeline_runner=None,
+        segment_duration_s=4.0,
+        retention_seconds=60.0,
+        auto_clip=True,
+        auto_clip_mode="suggest_only",
+        stream_resolver=lambda u: str(src_video),
+    )
+    session.buffer = buf
+    session.registered_indices = {0, 1, 2}
+    session._next_t_start = 12.0
+    session.clock._current_time = 12.0  # type: ignore[attr-defined]
+
+    # Sugestão com entrada em 4.5s -> 9.5s (no início tudo está no buffer)
+    session.suggested_cuts.append({
+        "suggestion_id": "sug_exp01",
+        "titulo": "Auto Pico",
+        "inicio_s": 4.5,
+        "fim_s": 9.5,
+        "created_at": time.time(),
+    })
+
+    st_full = session.get_status()
+    assert st_full["suggested_cuts"][0]["buffer_available"] is True
+    assert st_full["suggested_cuts"][0]["can_rollback_2s"] is True
+    assert st_full["suggested_cuts"][0]["availability_warning"] is None
+
+    # Remove seg_00000.ts ([0..4s]) como se tivesse saído do buffer:
+    # A entrada da sugestão (4.5s) ainda existe, mas recuar 2s (para 2.5s) não existe mais!
+    (seg_dir / "seg_00000.ts").unlink()
+    st_partial = session.get_status()
+    sug_p = st_partial["suggested_cuts"][0]
+    assert sug_p["buffer_available"] is True
+    assert sug_p["can_rollback_2s"] is False
+    assert sug_p["buffer_start_s"] == 4.0
+    assert sug_p["availability_warning"] is not None
+
+    replay = session.export_buffer_replay(
+        dest_dir=tmp_path / "replays",
+        inicio_s=0.0,
+        fim_s=11.0,
+        required_start_s=4.5,
+    )
+    assert replay["rollback_2s_available"] is False
+    assert replay["truncated_start_s"] >= 3.5
+    assert replay["warning"] is not None
+
+    # Remove seg_00001.ts ([4..8s]): agora a entrada da sugestão (4.5s) saiu do buffer!
+    (seg_dir / "seg_00001.ts").unlink()
+    st_expired = session.get_status()
+    sug_e = st_expired["suggested_cuts"][0]
+    assert sug_e["buffer_available"] is False
+    assert sug_e["can_rollback_2s"] is False
+    assert "saíram do buffer" in (sug_e["availability_warning"] or "")
+
+    # Aprovar ou reabrir deve falhar explicitamente ANTES de exportar, preservando a sugestão visível
+    with pytest.raises(RuntimeError, match="saíram do buffer"):
+        session.approve_suggestion("sug_exp01", background=False)
+    assert len(session.suggested_cuts) == 1
+
+    with pytest.raises(RuntimeError, match="saíram do buffer"):
+        session.export_buffer_replay(
+            dest_dir=tmp_path / "replays",
+            inicio_s=0.0,
+            fim_s=11.0,
+            required_start_s=4.5,
+        )

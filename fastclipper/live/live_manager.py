@@ -635,6 +635,9 @@ class LiveClipSession:
 
     def extract_window(self, inicio_s: float, fim_s: float, out_mp4: Path) -> Path:
         """Extrai o intervalo [inicio_s, fim_s] do buffer circular para um MP4 temporário."""
+        avail = self.buffer.check_range_availability(inicio_s, fim_s)
+        if not avail["available"]:
+            raise RuntimeError(avail["reason"] or "Nenhum segmento disponível no buffer para este intervalo.")
         segs = self.buffer.get_segments_in_range(inicio_s, fim_s)
         if not segs:
             raise RuntimeError("Nenhum segmento disponível no buffer para este intervalo.")
@@ -904,15 +907,25 @@ class LiveClipSession:
         """Aprova uma sugestão de corte automático e inicia a renderização."""
         target = None
         with self._lock:
-            for idx, item in enumerate(self.suggested_cuts):
+            for item in self.suggested_cuts:
                 if item.get("suggestion_id") == suggestion_id:
-                    target = self.suggested_cuts.pop(idx)
+                    target = dict(item)
                     break
         if not target:
             raise KeyError(f"Sugestão não encontrada: {suggestion_id}")
 
         ini = float(target["inicio_s"])
         fim = float(target["fim_s"])
+        avail = self.buffer.check_range_availability(ini, fim)
+        if not avail["available"]:
+            raise RuntimeError(
+                avail["reason"]
+                or "Os fotogramas desta sugestão já saíram do buffer da live e não podem ser exportados."
+            )
+
+        with self._lock:
+            self.suggested_cuts = [s for s in self.suggested_cuts if s.get("suggestion_id") != suggestion_id]
+
         titulo = str(target.get("titulo") or "Corte Aprovado")
         if background:
             threading.Thread(
@@ -954,24 +967,59 @@ class LiveClipSession:
         inicio_s: Optional[float] = None,
         fim_s: Optional[float] = None,
         duration_s: float = 45.0,
+        required_start_s: Optional[float] = None,
     ) -> Dict[str, Any]:
         """Extrai um trecho bruto do buffer da live para ajuste fino (I/O) no player principal do Studio."""
         self._scan_new_segments(include_last=not self.running)
         now_t = self.clock.current_time()
-        if len(self.buffer) == 0 or now_t <= 0.5:
+        cov = self.buffer.get_coverage()
+        if len(self.buffer) == 0 or now_t <= 0.5 or cov is None:
             raise RuntimeError("Buffer ao vivo ainda não possui vídeo suficiente para replay.")
 
+        buf_start, buf_end = cov
         if inicio_s is not None and fim_s is not None:
-            ini = max(0.0, float(inicio_s))
-            fim = min(now_t, float(fim_s))
+            requested_ini = max(0.0, float(inicio_s))
+            fim = min(buf_end, float(fim_s))
         else:
-            fim = now_t
-            ini = max(0.0, fim - max(3.0, float(duration_s)))
+            fim = buf_end
+            requested_ini = max(0.0, fim - max(3.0, float(duration_s)))
 
-        if fim - ini < 1.0:
-            ini = max(0.0, fim - 5.0)
+        if fim <= buf_start:
+            raise RuntimeError(
+                f"Os fotogramas deste trecho já saíram do buffer da live (disponível a partir de {buf_start:.1f}s)."
+            )
+
+        if required_start_s is not None and buf_start > float(required_start_s) + 0.25:
+            falta = buf_start - float(required_start_s)
+            raise RuntimeError(
+                f"Os fotogramas iniciais desta sugestão já saíram do buffer da live "
+                f"(faltam {falta:.1f}s; buffer disponível a partir de {buf_start:.1f}s)."
+            )
+
+        truncated_start_s = 0.0
+        ini = requested_ini
+        if buf_start > requested_ini + 0.25:
+            ini = buf_start
+            truncated_start_s = round(buf_start - requested_ini, 2)
+
+        if fim - ini < 1.0 and inicio_s is None:
+            ini = max(buf_start, fim - 5.0)
         if fim <= ini:
             raise RuntimeError("Intervalo de replay inválido para o buffer atual.")
+
+        anchor_start = float(required_start_s) if required_start_s is not None else ini
+        rollback_2s_available = buf_start <= max(0.0, anchor_start - 2.0) + 0.25
+        warning: Optional[str] = None
+        if not rollback_2s_available:
+            warning = (
+                f"Fotogramas anteriores já saíram do buffer da live (disponível a partir de {buf_start:.1f}s): "
+                "não é possível recuar 2s no ponto de entrada antes da exportação."
+            )
+        elif truncated_start_s > 0.0:
+            warning = (
+                f"Parte da margem inicial ({truncated_start_s:.1f}s) já saiu do buffer da live "
+                f"(disponível a partir de {buf_start:.1f}s)."
+            )
 
         dest_dir = Path(dest_dir)
         dest_dir.mkdir(parents=True, exist_ok=True)
@@ -984,6 +1032,12 @@ class LiveClipSession:
             "inicio_s": round(ini, 2),
             "fim_s": round(fim, 2),
             "duration_s": round(fim - ini, 2),
+            "requested_inicio_s": round(requested_ini, 2),
+            "buffer_start_s": round(buf_start, 2),
+            "buffer_end_s": round(buf_end, 2),
+            "truncated_start_s": truncated_start_s,
+            "rollback_2s_available": rollback_2s_available,
+            "warning": warning,
         }
 
     def get_status(self) -> Dict[str, Any]:
@@ -1000,7 +1054,7 @@ class LiveClipSession:
             })
         with self._lock:
             clips = list(self.clips_generated)
-            suggestions = list(self.suggested_cuts)
+            raw_suggestions = [dict(s) for s in self.suggested_cuts[-15:]]
             active_cuts = [
                 {
                     **item,
@@ -1008,6 +1062,28 @@ class LiveClipSession:
                 }
                 for item in sorted(self._active_cuts.values(), key=lambda x: x.get("started_at", 0.0))
             ]
+
+        cov = self.buffer.get_coverage()
+        suggestions = []
+        for s in raw_suggestions:
+            ini = float(s.get("inicio_s", 0.0))
+            fim = float(s.get("fim_s", 0.0))
+            avail = self.buffer.check_range_availability(ini, fim)
+            rb = self.buffer.check_range_availability(max(0.0, ini - 2.0), fim)
+            s["buffer_available"] = avail["available"]
+            s["can_rollback_2s"] = rb["available"]
+            s["buffer_start_s"] = avail["buffer_start_s"]
+            if not avail["available"]:
+                s["availability_warning"] = avail["reason"]
+            elif not rb["available"]:
+                s["availability_warning"] = (
+                    f"Aviso: os 2s anteriores à entrada ({max(0.0, ini - 2.0):.1f}s) "
+                    "já saíram do buffer da live."
+                )
+            else:
+                s["availability_warning"] = None
+            suggestions.append(s)
+
         return {
             "active": self.running,
             "session_id": self.session_id,
@@ -1028,6 +1104,7 @@ class LiveClipSession:
             "elapsed_s": round(now_wall - self.started_at, 1) if self.started_at else 0.0,
             "segments_count": len(self.buffer),
             "buffer_duration_s": round(now_t, 1),
+            "buffer_range": {"start_s": round(cov[0], 2), "end_s": round(cov[1], 2)} if cov else None,
             "auto_clip": self.auto_clip,
             "auto_clip_mode": self.auto_clip_mode,
             "auto_clip_threshold_db": self.auto_clip_threshold_db,
@@ -1036,7 +1113,7 @@ class LiveClipSession:
             "active_cuts": active_cuts,
             "pending_marks": len(pending_items),
             "pending_items": pending_items,
-            "suggested_cuts": suggestions[-15:],
+            "suggested_cuts": suggestions,
             "clips_generated": len(clips),
             "recent_clips": clips[-15:],
             "last_error": self.last_error,

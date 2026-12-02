@@ -14,7 +14,7 @@ import shutil
 import threading
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Dict, List, Optional, Set
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 logger = logging.getLogger(__name__)
 
@@ -152,9 +152,107 @@ class SegmentedBuffer:
             candidatos = [
                 seg
                 for seg in self._segments.values()
-                if seg.timestamp_fim >= start_s and seg.timestamp_inicio <= end_s
+                if (self.buffer_dir / seg.filename).exists()
+                and seg.timestamp_fim > start_s
+                and seg.timestamp_inicio < end_s
             ]
             return sorted(candidatos, key=lambda s: s.timestamp_inicio)
+
+    def get_coverage(self) -> Optional[Tuple[float, float]]:
+        """Retorna (inicio_min_s, fim_max_s) dos segmentos presentes em disco no buffer."""
+        with self._lock:
+            ativos = [
+                seg
+                for seg in self._segments.values()
+                if (self.buffer_dir / seg.filename).exists()
+            ]
+            if not ativos:
+                return None
+            return (
+                min(seg.timestamp_inicio for seg in ativos),
+                max(seg.timestamp_fim for seg in ativos),
+            )
+
+    def check_range_availability(
+        self,
+        start_s: float,
+        end_s: float,
+        tolerance_s: float = 0.25,
+    ) -> Dict[str, Any]:
+        """Verifica se o intervalo [start_s, end_s] está integralmente coberto no buffer."""
+        with self._lock:
+            ativos = sorted(
+                [
+                    seg
+                    for seg in self._segments.values()
+                    if (self.buffer_dir / seg.filename).exists()
+                ],
+                key=lambda s: s.timestamp_inicio,
+            )
+            if not ativos:
+                return {
+                    "available": False,
+                    "buffer_start_s": None,
+                    "buffer_end_s": None,
+                    "missing_start_s": round(max(0.0, end_s - start_s), 2),
+                    "missing_end_s": 0.0,
+                    "reason": "Os fotogramas deste trecho já saíram do buffer da live.",
+                }
+
+            buf_start = ativos[0].timestamp_inicio
+            buf_end = max(seg.timestamp_fim for seg in ativos)
+            segs = [
+                seg for seg in ativos
+                if seg.timestamp_fim >= start_s and seg.timestamp_inicio <= end_s
+            ]
+            if not segs:
+                return {
+                    "available": False,
+                    "buffer_start_s": round(buf_start, 2),
+                    "buffer_end_s": round(buf_end, 2),
+                    "missing_start_s": round(max(0.0, buf_start - start_s), 2),
+                    "missing_end_s": round(max(0.0, end_s - buf_end), 2),
+                    "reason": (
+                        f"Os fotogramas de {start_s:.1f}s a {end_s:.1f}s já saíram do buffer "
+                        f"(disponível a partir de {buf_start:.1f}s)."
+                    ),
+                }
+
+            missing_start = max(0.0, buf_start - start_s)
+            missing_end = max(0.0, end_s - buf_end)
+            if missing_start > tolerance_s:
+                return {
+                    "available": False,
+                    "buffer_start_s": round(buf_start, 2),
+                    "buffer_end_s": round(buf_end, 2),
+                    "missing_start_s": round(missing_start, 2),
+                    "missing_end_s": round(missing_end, 2),
+                    "reason": (
+                        f"Faltam {missing_start:.1f}s no início do trecho porque os fotogramas "
+                        f"anteriores a {buf_start:.1f}s já saíram do buffer da live."
+                    ),
+                }
+            if missing_end > tolerance_s:
+                return {
+                    "available": False,
+                    "buffer_start_s": round(buf_start, 2),
+                    "buffer_end_s": round(buf_end, 2),
+                    "missing_start_s": round(missing_start, 2),
+                    "missing_end_s": round(missing_end, 2),
+                    "reason": (
+                        f"Faltam {missing_end:.1f}s no final do trecho no buffer da live "
+                        f"(disponível até {buf_end:.1f}s)."
+                    ),
+                }
+
+            return {
+                "available": True,
+                "buffer_start_s": round(buf_start, 2),
+                "buffer_end_s": round(buf_end, 2),
+                "missing_start_s": 0.0,
+                "missing_end_s": 0.0,
+                "reason": None,
+            }
 
     def prune_expired(self, current_time: float) -> List[Segment]:
         """Remove segmentos expirados que NÃO estejam protegidos por locks."""

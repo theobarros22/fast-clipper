@@ -410,6 +410,7 @@ class LiveReplayRequest(BaseModel):
     inicio_s: Optional[float] = Field(None, ge=0.0)
     fim_s: Optional[float] = Field(None, gt=0.0)
     duration_s: float = Field(45.0, ge=3.0, le=1800.0)
+    required_start_s: Optional[float] = Field(None, ge=0.0)
 
 
 class TranscribeRequest(BaseModel):
@@ -1539,6 +1540,7 @@ def studio_live_extract_replay(req: LiveReplayRequest):
             inicio_s=req.inicio_s,
             fim_s=req.fim_s,
             duration_s=req.duration_s,
+            required_start_s=req.required_start_s,
         )
         try:
             vod_ingestor.import_local_file(
