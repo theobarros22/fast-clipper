@@ -24,6 +24,7 @@ logger = logging.getLogger(__name__)
 class SceneCut:
     timestamp_s: float
     score: float
+    relative_pts_s: Optional[float] = None
 
 
 @dataclass
@@ -148,8 +149,14 @@ class SceneDetector:
                 m = padrao_pts.search(linha)
                 if m:
                     offset_relativo = float(m.group(1))
-                    ts_absoluto = round(start_s + offset_relativo, 3)
-                    cortes.append(SceneCut(timestamp_s=ts_absoluto, score=th))
+                    ts_absoluto = round(start_s + offset_relativo, 6)
+                    cortes.append(
+                        SceneCut(
+                            timestamp_s=ts_absoluto,
+                            score=th,
+                            relative_pts_s=offset_relativo,
+                        )
+                    )
 
         return cortes
 
@@ -207,13 +214,17 @@ class SceneDetector:
         dur = max(0.1, float(duration_s))
         cuts = self.detect_cuts(video_path, start_s=start_s, duration_s=dur, threshold=threshold)
 
-        # Converte timestamps absolutos em fronteiras relativas [0.0 .. dur]
+        # Converte timestamps em fronteiras relativas [0.0 .. dur] preservando precisão exata de PTS
         boundaries: List[float] = [0.0]
         for cut in cuts:
-            rel = round(float(cut.timestamp_s) - float(start_s), 3)
+            rel = (
+                float(cut.relative_pts_s)
+                if cut.relative_pts_s is not None
+                else (float(cut.timestamp_s) - float(start_s))
+            )
             if rel - boundaries[-1] >= min_segment_s and (dur - rel) >= min_segment_s:
                 boundaries.append(rel)
-        boundaries.append(round(dur, 3))
+        boundaries.append(dur)
 
         classifier = frame_classifier
         if classifier is None:

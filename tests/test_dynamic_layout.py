@@ -224,3 +224,117 @@ def test_endpoint_analyze_scenes():
     assert "segments" in body and len(body["segments"]) >= 1
     assert "has_switch" in body
     assert body["source_width"] > 0 and body["source_height"] > 0
+
+
+def test_corte_exato_no_frame_29_97fps_zero_flash(tmp_path: Path):
+    """Prova frame a frame em 29.97 fps (30000/1001) que a troca STACKED -> SOLO cai no frame exato do corte (0 flash)."""
+    cv2 = pytest.importorskip("cv2")
+
+    # Gera vídeo sintético 29.97 fps:
+    # - Cena 1 (2s): fundo AZUL (gameplay) + facecam VERMELHA em (40,40,320,240)
+    # - Cena 2 (2s): quadro inteiro VERDE (Just Chatting câmera cheia)
+    src_mp4 = tmp_path / "corte_2997.mp4"
+    cmd_gen = [
+        "ffmpeg",
+        "-loglevel",
+        "error",
+        "-y",
+        "-f",
+        "lavfi",
+        "-i",
+        "color=c=#0000CC:s=1280x720:r=30000/1001:d=2.002,drawbox=x=40:y=40:w=320:h=240:color=#FF0000:t=fill",
+        "-f",
+        "lavfi",
+        "-i",
+        "color=c=#00FF00:s=1280x720:r=30000/1001:d=2.002",
+        "-filter_complex",
+        "[0:v][1:v]concat=n=2:v=1:a=0[v]",
+        "-map",
+        "[v]",
+        "-c:v",
+        "libx264",
+        "-pix_fmt",
+        "yuv420p",
+        "-g",
+        "30",
+        str(src_mp4),
+    ]
+    subprocess.run(cmd_gen, check=True, capture_output=True, text=True, timeout=60)
+
+    facecam = Rectangle(40, 40, 320, 240)
+    cfg = ChannelLayoutConfig(
+        channel_id="frame_exact",
+        mode=LayoutMode.STACKED,
+        facecam_rect=facecam,
+        stacked_facecam_height=720,
+    )
+
+    detector = SceneDetector()
+    # Classifica cada segmento pela cor dominante do frame: azul+vermelho -> STACKED, verde -> SOLO
+    def _color_classifier(abs_t: float):
+        cap = cv2.VideoCapture(str(src_mp4))
+        try:
+            cap.set(cv2.CAP_PROP_POS_MSEC, abs_t * 1000.0)
+            ok, frame = cap.read()
+            assert ok and frame is not None
+            b, g, r = frame[500, 900]
+            if int(g) > 150 and int(b) < 80:
+                return LayoutMode.SOLO, 0.5, "just chatting"
+            return LayoutMode.STACKED, None, "gameplay"
+        finally:
+            cap.release()
+
+    segments = detector.plan_dynamic_layout_segments(
+        video_path=src_mp4,
+        start_s=0.0,
+        duration_s=4.004,
+        facecam_rect=facecam,
+        source_w=1280,
+        source_h=720,
+        frame_classifier=_color_classifier,
+    )
+    assert [s.mode for s in segments] == [LayoutMode.STACKED, LayoutMode.SOLO]
+
+    out_mp4 = tmp_path / "saida_exata.mp4"
+    errors = []
+    ok = render_vertical_ffmpeg(
+        output_path=out_mp4,
+        start_s=0.0,
+        duration_s=4.004,
+        ffmpeg_bin="ffmpeg",
+        ffprobe_bin="ffprobe",
+        encoder_manager=HardwareEncoderManager(),
+        source_path=src_mp4,
+        layout_config=cfg,
+        layout_segments=segments,
+        error_out=errors,
+    )
+    assert ok, f"Render falhou: {errors}"
+
+    # Verifica CADA frame do vídeo final 1080x1920:
+    # - Cena 1 (STACKED): topo (y=360) VERMELHO e base (y=1320) AZUL
+    # - Cena 2 (SOLO): topo (y=360) VERDE e base (y=1320) VERDE
+    # - ZERO frames com mistura ou layout errado (0 flash)!
+    cap = cv2.VideoCapture(str(out_mp4))
+    states = []
+    try:
+        while True:
+            ret, frame = cap.read()
+            if not ret or frame is None:
+                break
+            tb, tg, tr = [int(x) for x in frame[360, 540]]
+            bb, bg, br = [int(x) for x in frame[1320, 540]]
+            is_stacked = (tr > 150 and tb < 80) and (bb > 150 and br < 80)
+            is_solo_green = (tg > 150 and tr < 80) and (bg > 150 and br < 80)
+            assert is_stacked or is_solo_green, (
+                f"Frame {len(states)} com flash/layout incorreto: topo BGR=({tb},{tg},{tr}), base BGR=({bb},{bg},{br})"
+            )
+            states.append("stacked" if is_stacked else "solo")
+    finally:
+        cap.release()
+
+    assert len(states) >= 110
+    first_solo = states.index("solo")
+    assert all(s == "stacked" for s in states[:first_solo]), "Layout alternou antes da hora"
+    assert all(s == "solo" for s in states[first_solo:]), "Flash de layout empilhado após o corte"
+

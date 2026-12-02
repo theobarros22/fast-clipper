@@ -200,7 +200,13 @@ class LayoutEngine:
 
             start_s = max(0.0, float(seg.start_s))
             end_s = max(start_s + 0.05, float(seg.end_s))
-            trim_expr = f"trim=start={start_s:.3f}:end={end_s:.3f},setpts=PTS-STARTPTS" if n > 1 else "setpts=PTS-STARTPTS"
+            if n > 1:
+                if idx == n - 1:
+                    trim_expr = f"trim=start={start_s:.6f},setpts=PTS-STARTPTS"
+                else:
+                    trim_expr = f"trim=start={start_s:.6f}:end={end_s:.6f},setpts=PTS-STARTPTS"
+            else:
+                trim_expr = "setpts=PTS-STARTPTS"
 
             seg_mode = seg.mode if isinstance(seg.mode, LayoutMode) else LayoutMode(str(seg.mode))
             if seg_mode == LayoutMode.STACKED and fc is not None:
