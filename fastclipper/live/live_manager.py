@@ -703,9 +703,11 @@ class LiveClipSession:
         titulo: str,
         render_opts: Dict[str, Any],
         candidate_id: Optional[str] = None,
+        pre_lock_id: Optional[str] = None,
     ) -> Dict[str, Any]:
-        cut_id = f"cut_{uuid.uuid4().hex[:8]}"
+        cut_id = pre_lock_id or f"cut_{uuid.uuid4().hex[:8]}"
         window_mp4 = self.windows_dir / f"win_{uuid.uuid4().hex[:8]}.mp4"
+        self.buffer.lock_range(inicio_s, fim_s, lock_id=cut_id)
         with self._lock:
             self._active_renders += 1
             self._active_cuts[cut_id] = {
@@ -801,6 +803,10 @@ class LiveClipSession:
             self.last_error = str(exc)
             return {"error": self.last_error}
         finally:
+            try:
+                self.buffer.unlock_range(lock_id=cut_id)
+            except Exception:
+                pass
             if candidate_id:
                 try:
                     self.buffer.unlock_range(lock_id=candidate_id)
@@ -926,15 +932,18 @@ class LiveClipSession:
         with self._lock:
             self.suggested_cuts = [s for s in self.suggested_cuts if s.get("suggestion_id") != suggestion_id]
 
+        cut_lock_id = f"cut_{uuid.uuid4().hex[:8]}"
+        self.buffer.lock_range(ini, fim, lock_id=cut_lock_id)
+
         titulo = str(target.get("titulo") or "Corte Aprovado")
         if background:
             threading.Thread(
                 target=self._render_window_worker,
-                args=(ini, fim, titulo, render_opts or {}, None),
+                args=(ini, fim, titulo, render_opts or {}, None, cut_lock_id),
                 daemon=True,
             ).start()
             return {"status": "rendering", "suggestion_id": suggestion_id, "inicio_s": ini, "fim_s": fim}
-        res = self._render_window_worker(ini, fim, titulo, render_opts or {}, None)
+        res = self._render_window_worker(ini, fim, titulo, render_opts or {}, None, cut_lock_id)
         return {"status": "done" if "filename" in res else "error", **res}
 
     def dismiss_suggestion(self, suggestion_id: str) -> bool:

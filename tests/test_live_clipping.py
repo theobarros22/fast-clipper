@@ -360,3 +360,103 @@ def test_suggestion_buffer_expiration_and_2s_rollback_warning(tmp_path):
             fim_s=11.0,
             required_start_s=4.5,
         )
+
+
+def test_approved_suggestion_holds_segments_while_render_slots_busy(tmp_path):
+    """Garante que uma sugestão aprovada trava os segmentos enquanto aguarda vaga no semáforo."""
+    import shutil
+    import threading
+    from types import SimpleNamespace
+    from fastclipper.ingest.buffer import SegmentedBuffer
+
+    if not FIXTURE_VIDEO.exists():
+        pytest.skip("Fixture sintética não gerada.")
+
+    seg_dir = tmp_path / "live_busy" / "segments"
+    seg_dir.mkdir(parents=True, exist_ok=True)
+    # Retenção curta (10s) para que segmentos sem lock expirem quando now_t = 30s
+    buf = SegmentedBuffer(buffer_dir=seg_dir, stream_id="busy_test", retention_seconds=10.0)
+    for idx in range(3):
+        seg_file = seg_dir / f"seg_{idx:05d}.ts"
+        shutil.copyfile(FIXTURE_VIDEO, seg_file)
+        buf.add_segment(
+            segment_id=idx,
+            filename=seg_file.name,
+            timestamp_inicio=idx * 4.0,
+            timestamp_fim=(idx + 1) * 4.0,
+        )
+
+    out_clip = tmp_path / "out_busy.mp4"
+    out_clip.write_bytes(b"ok")
+    fake_runner = SimpleNamespace(
+        render_clip=lambda params: SimpleNamespace(success=True, output_video_path=str(out_clip), error=None, metadata={})
+    )
+
+    session = LiveClipSession(
+        session_id="busy_test",
+        url="https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+        session_dir=tmp_path / "live_busy",
+        pipeline_runner=fake_runner,
+        segment_duration_s=4.0,
+        retention_seconds=10.0,
+        auto_clip=True,
+        auto_clip_mode="suggest_only",
+        stream_resolver=lambda u: str(FIXTURE_VIDEO),
+    )
+    session.buffer = buf
+    session.registered_indices = {0, 1, 2}
+    session._next_t_start = 12.0
+    session.clock._current_time = 12.0  # type: ignore[attr-defined]
+
+    session.suggested_cuts.append({
+        "suggestion_id": "sug_busy01",
+        "titulo": "Auto Fila Cheia",
+        "inicio_s": 0.5,
+        "fim_s": 5.5,
+        "created_at": time.time(),
+    })
+
+    # Ocupa as 2 vagas do semáforo antes de aprovar
+    assert session._render_semaphore.acquire(blocking=False) is True
+    assert session._render_semaphore.acquire(blocking=False) is True
+
+    try:
+        res = session.approve_suggestion("sug_busy01", background=True)
+        assert res["status"] == "rendering"
+
+        # Aguarda o worker entrar em "aguardando_fila"
+        deadline = time.time() + 5.0
+        while time.time() < deadline:
+            st = session.get_status()
+            if any(c["stage"] == "aguardando_fila" for c in st["active_cuts"]):
+                break
+            time.sleep(0.05)
+
+        # Mesmo expirando por tempo (current_time=30s > 10s de retenção), os segmentos [0..4] e [4..8]
+        # estão travados pelo job na fila e NÃO podem ser apagados pelo prune_expired;
+        # apenas o segmento [8..12] (fora do intervalo 0.5..5.5) expira.
+        removed = buf.prune_expired(30.0)
+        removed_ids = {s.segment_id for s in removed}
+        assert 0 not in removed_ids
+        assert 1 not in removed_ids
+        assert 2 in removed_ids
+        assert (seg_dir / "seg_00000.ts").exists()
+        assert (seg_dir / "seg_00001.ts").exists()
+    finally:
+        # Libera as 2 vagas ocupadas e espera o worker concluir e destravar os segmentos
+        session._render_semaphore.release()
+        session._render_semaphore.release()
+
+    deadline = time.time() + 20.0
+    while time.time() < deadline:
+        st = session.get_status()
+        if not st["active_cuts"] and st["clips_generated"] >= 1:
+            break
+        time.sleep(0.1)
+
+    st_done = session.get_status()
+    assert st_done["clips_generated"] == 1
+    assert st_done["last_error"] is None
+    # Após o término do render, o lock é liberado e os segmentos agora podem expirar normalmente
+    removed_after = buf.prune_expired(30.0)
+    assert {s.segment_id for s in removed_after} == {0, 1}
