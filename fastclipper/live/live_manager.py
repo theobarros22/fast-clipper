@@ -760,6 +760,10 @@ class LiveClipSession:
                 "progress_bar": bool(opts.get("progress_bar", False)),
                 "normalize_audio": bool(opts.get("normalize_audio", False)),
                 "watermark_text": opts.get("watermark_text"),
+                "dynamic_scene_switch": bool(opts.get("dynamic_scene_switch", False)),
+                "obs_timeline": getattr(self, "obs_timeline", None),
+                "obs_clip_start_epoch_s": (self.started_at + inicio_s) if self.started_at else None,
+                "obs_clip_end_epoch_s": (self.started_at + fim_s) if self.started_at else None,
             }
             result = self.pipeline_runner.render_clip(params)
             if result.success and result.output_video_path:
@@ -1179,6 +1183,7 @@ class LiveManager:
                 stream_resolver=stream_resolver,
                 transcribe_fn=self.transcribe_fn,
             )
+            session.obs_timeline = getattr(self, "obs_timeline", None)
             session.start()
             self.current_session = session
             return session

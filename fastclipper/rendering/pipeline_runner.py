@@ -338,6 +338,10 @@ class PipelineRunner:
             solo_align=effective_solo_align,
             focus_center_x_ratio=focus_center_x_ratio,
             dynamic_scene_switch=bool(params.get("dynamic_scene_switch", False)),
+            layout_segments=params.get("layout_segments"),
+            obs_timeline=params.get("obs_timeline"),
+            obs_clip_start_epoch_s=params.get("obs_clip_start_epoch_s"),
+            obs_clip_end_epoch_s=params.get("obs_clip_end_epoch_s"),
         )
 
         if not render_ok or not caminho_saida.exists():
@@ -545,6 +549,10 @@ class PipelineRunner:
         solo_align: str = "center",
         focus_center_x_ratio: Optional[float] = None,
         dynamic_scene_switch: bool = False,
+        layout_segments: Optional[List[Any]] = None,
+        obs_timeline: Optional[Any] = None,
+        obs_clip_start_epoch_s: Optional[float] = None,
+        obs_clip_end_epoch_s: Optional[float] = None,
     ) -> bool:
         """Renderiza via núcleo unificado render_core com suporte a layout 9:16 e legenda ASS."""
         return render_vertical_ffmpeg(
@@ -566,6 +574,10 @@ class PipelineRunner:
             solo_align=solo_align,
             focus_center_x_ratio=focus_center_x_ratio,
             dynamic_scene_switch=dynamic_scene_switch,
+            layout_segments=layout_segments,
+            obs_timeline=obs_timeline,
+            obs_clip_start_epoch_s=obs_clip_start_epoch_s,
+            obs_clip_end_epoch_s=obs_clip_end_epoch_s,
         )
 
     def _parse_subtitles_data(

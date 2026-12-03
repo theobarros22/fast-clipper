@@ -306,3 +306,53 @@ class SceneDetector:
             return classify_scene_mode(faces, facecam_rect, source_w, source_h)
 
         return _classify
+
+
+def resolve_clip_layout_segments(
+    video_path: Optional[str | Path],
+    start_s: float,
+    duration_s: float,
+    facecam_rect: Optional[Rectangle],
+    source_w: int,
+    source_h: int,
+    ffmpeg_bin: Optional[str] = None,
+    dynamic_scene_switch: bool = False,
+    obs_timeline: Optional[Any] = None,
+    obs_clip_start_epoch_s: Optional[float] = None,
+    obs_clip_end_epoch_s: Optional[float] = None,
+) -> List[SceneLayoutSegment]:
+    """Seam único de planejamento de segmentos 9:16 (usado pelo Studio VOD e pelo LiveManager).
+
+    Prioridade:
+    1. Linha do tempo real do OBS WebSocket v5 (`obs_timeline`), quando conectada e com eventos —
+       imune a stingers/crossfades e com custo zero de decodificação.
+    2. Fallback visual via `SceneDetector` + `YuNet`, quando `dynamic_scene_switch=True`.
+    """
+    if (
+        obs_timeline is not None
+        and obs_clip_start_epoch_s is not None
+        and obs_clip_end_epoch_s is not None
+        and hasattr(obs_timeline, "to_layout_segments")
+    ):
+        try:
+            obs_segs = obs_timeline.to_layout_segments(
+                clip_start_s=float(obs_clip_start_epoch_s),
+                clip_end_s=float(obs_clip_end_epoch_s),
+            )
+            if obs_segs:
+                return obs_segs
+        except Exception as exc:
+            logger.warning("Falha ao consultar ObsSceneTimeline (%s); tentando fallback visual.", exc)
+
+    if dynamic_scene_switch and video_path is not None and facecam_rect is not None:
+        detector = SceneDetector(ffmpeg_bin=ffmpeg_bin)
+        return detector.plan_dynamic_layout_segments(
+            video_path=video_path,
+            start_s=start_s,
+            duration_s=duration_s,
+            facecam_rect=facecam_rect,
+            source_w=source_w,
+            source_h=source_h,
+        )
+
+    return []

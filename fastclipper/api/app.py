@@ -1508,6 +1508,7 @@ from fastclipper.api.routers.obs_chat import router as obs_chat_router  # noqa: 
 
 obs_client = ObsWebSocketClient()
 live_chat_monitor = LiveChatMonitor()
+live_manager.obs_timeline = obs_client.timeline
 
 app.include_router(control_plane_router)
 app.include_router(live_router)

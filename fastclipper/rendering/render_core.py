@@ -45,6 +45,9 @@ def render_vertical_ffmpeg(
     focus_center_x_ratio: Optional[float] = None,
     dynamic_scene_switch: bool = False,
     layout_segments: Optional[List[object]] = None,
+    obs_timeline: Optional[object] = None,
+    obs_clip_start_epoch_s: Optional[float] = None,
+    obs_clip_end_epoch_s: Optional[float] = None,
 ) -> bool:
     """Executa um único passo FFmpeg para corte, layout 9:16 e queima opcional de legenda ASS."""
     if not source_path and not concat_file:
@@ -86,26 +89,29 @@ def render_vertical_ffmpeg(
             or (eff_mode == LayoutMode.STACKED and layout_config.facecam_rect is not None)
         )
 
-        # Troca dinâmica de layout no meio do clipe (ex.: gameplay empilhado <-> Just Chatting câmera cheia)
+        # Troca dinâmica de layout no meio do clipe via seam único (OBS WebSocket v5 -> fallback visual)
         resolved_segments = list(layout_segments) if layout_segments else []
         if (
             not resolved_segments
-            and dynamic_scene_switch
-            and source_path is not None
             and eff_mode == LayoutMode.STACKED
             and layout_config.facecam_rect is not None
+            and (dynamic_scene_switch or obs_timeline is not None)
         ):
             try:
-                from fastclipper.layouts.scene_detector import SceneDetector
+                from fastclipper.layouts.scene_detector import resolve_clip_layout_segments
 
-                detector = SceneDetector(ffmpeg_bin=ffmpeg_bin)
-                resolved_segments = detector.plan_dynamic_layout_segments(
+                resolved_segments = resolve_clip_layout_segments(
                     video_path=source_path,
                     start_s=start_s,
                     duration_s=duration_s,
                     facecam_rect=layout_config.facecam_rect,
                     source_w=source_w,
                     source_h=source_h,
+                    ffmpeg_bin=ffmpeg_bin,
+                    dynamic_scene_switch=dynamic_scene_switch,
+                    obs_timeline=obs_timeline,
+                    obs_clip_start_epoch_s=obs_clip_start_epoch_s,
+                    obs_clip_end_epoch_s=obs_clip_end_epoch_s,
                 )
             except Exception as exc:
                 logger.warning("Troca dinâmica de cena indisponível (%s); usando layout fixo.", exc)
