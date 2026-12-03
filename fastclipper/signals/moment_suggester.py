@@ -19,7 +19,10 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from fastclipper.signals.audio_analyzer import AudioPeakDetector
 from fastclipper.signals.boundaries import SentenceBoundarySnapper, SubtitleRow
-from fastclipper.signals.models import GamingEditorialProfile
+from fastclipper.signals.exclamations import phrase_hits, window_score
+from fastclipper.signals.learning import default_weights_dict, load_weights
+from fastclipper.signals.models import GamingEditorialProfile, SignalWeights
+from fastclipper.subtitles.models import WordTiming
 
 logger = logging.getLogger(__name__)
 
@@ -109,8 +112,10 @@ class MomentSuggester:
         top_k: int = 5,
         target_face_embedding: Optional[List[float]] = None,
         boost_by_face: bool = False,
+        use_learned_weights: bool = True,
+        weights_override: Optional[Dict[str, float]] = None,
     ) -> List[Dict[str, Any]]:
-        """Retorna top_k sugestões com pontuação, justificativa e limites alinhados a frases."""
+        """Retorna top_k sugestões com pontuação, justificativa, signals_breakdown e limites alinhados a frases."""
         if top_k < 1 or target_duration_s < 1.0:
             raise ValueError("top_k deve ser >= 1 e target_duration_s deve ser >= 1.0.")
 
@@ -119,6 +124,30 @@ class MomentSuggester:
         total_dur = max(1.0, float(duration_s))
         half_win = max(2.0, target_duration_s / 2.0)
 
+        # 0. Pesos dos sinais (aprendidos via S3 ou padrão)
+        base_weights = default_weights_dict(SignalWeights())
+        if isinstance(weights_override, dict):
+            active_weights = {
+                k: max(0.0, float(weights_override.get(k, base_weights[k])))
+                for k in ("audio", "chat", "transcription", "visual")
+            }
+        elif use_learned_weights:
+            loaded = load_weights(SignalWeights())
+            active_weights = dict(loaded.get("weights") or base_weights)
+        else:
+            active_weights = dict(base_weights)
+
+        w_audio = float(active_weights.get("audio", base_weights["audio"]))
+        w_chat = float(active_weights.get("chat", base_weights["chat"]))
+        w_trans = float(active_weights.get("transcription", base_weights["transcription"]))
+        w_visual = float(active_weights.get("visual", base_weights["visual"]))
+        vod_pair_sum = w_audio + w_trans
+        if vod_pair_sum > 0.0:
+            w_audio_eff = w_audio / vod_pair_sum
+            w_trans_eff = w_trans / vod_pair_sum
+        else:
+            w_audio_eff, w_trans_eff = 0.55, 0.45
+
         # 1. Sinais de áudio (quando vídeo tiver faixa de áudio)
         try:
             audio_peaks = self.audio_detector.analyze_audio(video_path)
@@ -126,8 +155,23 @@ class MomentSuggester:
             audio_peaks = []
             self.last_warning = f"Análise de áudio indisponível ({exc}); usando janelas editoriais."
 
-        # 2. Sinais da transcrição (palavras-chave de emoção/gancho)
+        # 2. Sinais da transcrição (palavras-chave editoriais + léxico de exclamações H3)
         rows = words_to_subtitle_rows(words)
+        word_timings: List[WordTiming] = []
+        for w in words:
+            try:
+                word_timings.append(
+                    WordTiming(
+                        word=str(w.get("word", "")),
+                        start_s=float(w.get("start_s", 0.0)),
+                        end_s=float(w.get("end_s", 0.0)),
+                    )
+                )
+            except (TypeError, ValueError):
+                continue
+
+        all_excl_hits = phrase_hits(word_timings) if word_timings else []
+
         kw_set = {
             k.lower()
             for k in (self.profile.game_event_keywords + self.profile.creator_reaction_keywords)
@@ -150,6 +194,13 @@ class MomentSuggester:
                     "audio_z": 0.0,
                     "kw_hits": hits,
                 })
+
+        for ex_start, ex_end, ex_text, _peso in all_excl_hits:
+            raw_events.append({
+                "center_s": (ex_start + ex_end) / 2.0,
+                "audio_z": 0.0,
+                "kw_hits": [ex_text],
+            })
 
         # Fallback determinístico para vídeos curtos/sem picos óbvios: amostra janelas uniformes
         if not raw_events:
@@ -186,13 +237,21 @@ class MomentSuggester:
                 [float(p.intensity) for p in audio_peaks if inicio_s <= p.timestamp_s <= fim_s] or [ev["audio_z"]]
             )
             kw_score = min(1.0, len(ev["kw_hits"]) * 0.35)
+            excl_score = window_score(word_timings, inicio_s, fim_s) if word_timings else 0.0
+            win_excl_labels = [
+                txt for ex_s, ex_e, txt, _ in all_excl_hits if ex_e >= inicio_s and ex_s <= fim_s
+            ]
+            trans_score = min(1.0, max(kw_score, excl_score, 0.6 * kw_score + 0.6 * excl_score))
             audio_score = min(1.0, near_audio / 4.0)
-            final_score = round(min(1.0, 0.55 * audio_score + 0.45 * kw_score + 0.15), 3)
+            final_score = round(min(1.0, w_audio_eff * audio_score + w_trans_eff * trans_score + 0.15), 3)
 
             reasons: List[str] = []
             if near_audio >= 1.5:
                 reasons.append(f"pico de áudio (z={near_audio:.1f})")
-            if ev["kw_hits"]:
+            if win_excl_labels:
+                unicas = list(dict.fromkeys(win_excl_labels))[:3]
+                reasons.append(f"exclamações: {', '.join(unicas)}")
+            elif ev["kw_hits"]:
                 reasons.append(f"palavras-chave: {', '.join(ev['kw_hits'][:3])}")
             if not reasons:
                 reasons.append("janela editorial padrão")
@@ -202,9 +261,15 @@ class MomentSuggester:
                 "fim_s": fim_s,
                 "duration_s": round(fim_s - inicio_s, 2),
                 "score": final_score,
-                "keywords": ev["kw_hits"],
+                "keywords": list(dict.fromkeys((ev["kw_hits"] or []) + win_excl_labels)),
                 "reason": " + ".join(reasons),
                 "preview_text": " ".join(snippet_words[:24]),
+                "signals_breakdown": {
+                    "audio": {"intensity": round(audio_score, 4), "weight": round(w_audio, 4)},
+                    "chat": {"intensity": 0.0, "weight": round(w_chat, 4)},
+                    "transcription": {"intensity": round(trans_score, 4), "weight": round(w_trans, 4)},
+                    "visual": {"intensity": 0.0, "weight": round(w_visual, 4)},
+                },
             })
 
         # Ordena por maior score e remove sobreposições > 50%
@@ -238,8 +303,12 @@ class MomentSuggester:
                     )
                     boost = float(f_res.get("boost") or 0.0)
                     if boost > 0.0:
-                        cand["score"] = round(min(1.0, float(cand["score"]) + boost), 3)
+                        vis_scale = (w_visual / max(1e-6, base_weights["visual"]))
+                        scaled_boost = boost * min(2.0, max(0.25, vis_scale))
+                        cand["score"] = round(min(1.0, float(cand["score"]) + scaled_boost), 3)
                         cand["face_priority_matched"] = bool(f_res.get("priority_matched"))
+                        if isinstance(cand.get("signals_breakdown"), dict) and "visual" in cand["signals_breakdown"]:
+                            cand["signals_breakdown"]["visual"]["intensity"] = round(min(1.0, boost * 4.0), 4)
                         if f_res.get("reason"):
                             cand["reason"] = f"{cand['reason']} + {f_res['reason']}"
                 selected.sort(key=lambda x: x["score"], reverse=True)
