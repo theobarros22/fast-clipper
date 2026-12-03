@@ -1932,3 +1932,57 @@ def studio_get_results():
         "results": sqlite_store.list_clip_results(),
         "summary": sqlite_store.get_results_summary(),
     }
+
+
+# -----------------------------------------------------------------------------
+# Integração OBS WebSocket v5 (troca exata de cena em tempo real)
+# -----------------------------------------------------------------------------
+
+from fastclipper.ingest.obs_websocket import ObsWebSocketClient  # noqa: E402
+
+obs_client = ObsWebSocketClient()
+
+
+class ObsConnectRequest(BaseModel):
+    host: str = "127.0.0.1"
+    port: int = Field(4455, ge=1, le=65535)
+    password: str = ""
+    scene_layout_map: Optional[Dict[str, str]] = None
+
+
+class ObsSceneMapRequest(BaseModel):
+    scene_layout_map: Dict[str, str]
+
+
+@app.get("/api/v1/obs/status", tags=["OBS WebSocket"])
+def obs_status():
+    """Retorna o estado da conexão OBS WebSocket v5, cena atual e histórico recente."""
+    return obs_client.status()
+
+
+@app.post("/api/v1/obs/connect", tags=["OBS WebSocket"])
+def obs_connect(req: ObsConnectRequest):
+    """Conecta ao OBS Studio via WebSocket v5 e inicia escuta de trocas de cena."""
+    try:
+        return obs_client.connect(
+            host=req.host,
+            port=req.port,
+            password=req.password,
+            scene_layout_map=req.scene_layout_map,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Falha ao conectar ao OBS WebSocket: {exc}")
+
+
+@app.post("/api/v1/obs/disconnect", tags=["OBS WebSocket"])
+def obs_disconnect():
+    """Encerra a conexão ativa com o OBS WebSocket."""
+    obs_client.disconnect()
+    return obs_client.status()
+
+
+@app.post("/api/v1/obs/scene-map", tags=["OBS WebSocket"])
+def obs_update_scene_map(req: ObsSceneMapRequest):
+    """Atualiza o mapeamento de cenas do OBS para modos 9:16 (stacked / solo)."""
+    obs_client.timeline.set_scene_map(req.scene_layout_map)
+    return obs_client.status()
