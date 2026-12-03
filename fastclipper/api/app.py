@@ -930,6 +930,57 @@ def studio_download_source(req: DownloadSourceRequest):
         raise HTTPException(status_code=400, detail=str(exc))
 
 
+class DownloadRangeItem(BaseModel):
+    inicio_s: float = Field(ge=0.0)
+    fim_s: float = Field(gt=0.0)
+
+    @model_validator(mode="after")
+    def _val_bounds(self) -> "DownloadRangeItem":
+        if self.fim_s <= self.inicio_s:
+            raise ValueError("fim_s deve ser maior que inicio_s.")
+        return self
+
+
+class DownloadRangesRequest(BaseModel):
+    url: str
+    ranges: List[DownloadRangeItem] = Field(min_length=1, max_length=20)
+    authorization_ref: str
+    project_id: str = "proj_default"
+    title: Optional[str] = None
+    padding_s: float = Field(1.0, ge=0.0, le=10.0)
+
+
+@app.post("/api/v1/studio/sources/download-audio", tags=["Studio"])
+def studio_download_audio_only(req: DownloadSourceRequest):
+    """Etapa 1 do download inteligente: baixa apenas o áudio para transcrever e sugerir momentos."""
+    try:
+        return vod_ingestor.download_audio_only(
+            url=req.url,
+            authorization_ref=req.authorization_ref,
+            project_id=req.project_id,
+            title=req.title,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/v1/studio/sources/download-ranges", tags=["Studio"])
+def studio_download_ranges(req: DownloadRangesRequest):
+    """Etapa 2 do download inteligente: baixa em vídeo apenas os intervalos escolhidos."""
+    try:
+        clips = vod_ingestor.download_ranges(
+            url=req.url,
+            ranges=[(r.inicio_s, r.fim_s) for r in req.ranges],
+            authorization_ref=req.authorization_ref,
+            project_id=req.project_id,
+            title=req.title,
+            padding_s=req.padding_s,
+        )
+        return {"clips": clips, "count": len(clips)}
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
 @app.get("/api/v1/studio/sources", tags=["Studio"])
 def studio_list_sources(project_id: Optional[str] = Query(None)):
     """Lista todas as fontes de vídeo registradas no SQLite."""
