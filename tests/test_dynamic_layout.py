@@ -232,7 +232,9 @@ def test_corte_exato_no_frame_29_97fps_zero_flash(tmp_path: Path):
 
     # Gera vídeo sintético 29.97 fps:
     # - Cena 1 (2s): fundo AZUL (gameplay) + facecam VERMELHA em (40,40,320,240)
-    # - Cena 2 (2s): quadro inteiro VERDE (Just Chatting câmera cheia)
+    # - Cena 2 (2s): fundo VERDE (Just Chatting câmera cheia) + marcador MAGENTA em (40,40,320,240)
+    #   (o marcador magenta fora do crop central garante que até 1 frame atrasado em STACKED
+    #   apareceria magenta no topo e falharia imediatamente!)
     src_mp4 = tmp_path / "corte_2997.mp4"
     cmd_gen = [
         "ffmpeg",
@@ -246,7 +248,7 @@ def test_corte_exato_no_frame_29_97fps_zero_flash(tmp_path: Path):
         "-f",
         "lavfi",
         "-i",
-        "color=c=#00FF00:s=1280x720:r=30000/1001:d=2.002",
+        "color=c=#00FF00:s=1280x720:r=30000/1001:d=2.002,drawbox=x=40:y=40:w=320:h=240:color=#FF00FF:t=fill",
         "-filter_complex",
         "[0:v][1:v]concat=n=2:v=1:a=0[v]",
         "-map",
@@ -260,6 +262,23 @@ def test_corte_exato_no_frame_29_97fps_zero_flash(tmp_path: Path):
         str(src_mp4),
     ]
     subprocess.run(cmd_gen, check=True, capture_output=True, text=True, timeout=60)
+
+    # Descobre o índice exato do frame de corte e o total de frames diretamente na fixture de origem
+    src_cap = cv2.VideoCapture(str(src_mp4))
+    source_cut_frame = None
+    source_total_frames = 0
+    try:
+        while True:
+            ret, sframe = src_cap.read()
+            if not ret or sframe is None:
+                break
+            sb, sg, sr = [int(x) for x in sframe[500, 900]]
+            if source_cut_frame is None and sg > 150 and sb < 80:
+                source_cut_frame = source_total_frames
+            source_total_frames += 1
+    finally:
+        src_cap.release()
+    assert source_cut_frame is not None and source_cut_frame > 0
 
     facecam = Rectangle(40, 40, 320, 240)
     cfg = ChannelLayoutConfig(
@@ -333,8 +352,13 @@ def test_corte_exato_no_frame_29_97fps_zero_flash(tmp_path: Path):
     finally:
         cap.release()
 
-    assert len(states) >= 110
+    assert len(states) == source_total_frames, (
+        f"Contagem de frames divergiu: saída={len(states)} vs origem={source_total_frames}"
+    )
     first_solo = states.index("solo")
+    assert first_solo == source_cut_frame, (
+        f"Troca de layout deslocada: first_solo={first_solo}, source_cut_frame={source_cut_frame}"
+    )
     assert all(s == "stacked" for s in states[:first_solo]), "Layout alternou antes da hora"
     assert all(s == "solo" for s in states[first_solo:]), "Flash de layout empilhado após o corte"
 
