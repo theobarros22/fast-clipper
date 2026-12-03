@@ -12,13 +12,13 @@ Regras comuns: `AGENTS.md` na raiz. Auditoria: `docs/agentes/AUDITORIA.md`.
 
 | ID | Tarefa | Agente | Depende de | Status |
 | --- | --- | --- | --- | --- |
-| H1 | Remover `mediapipe` sem uso | Haiku | - | a fazer |
-| H2 | Guarda de memória | Haiku | - | a fazer |
-| H3 | Léxico de exclamações PT-BR e EN | Haiku | - | a fazer |
-| S1 | Falha rápida por falta de memória | Sonnet | H2 mesclada | bloqueada |
-| S2 | Transcrição pelas legendas do YouTube | Sonnet | - | a fazer |
-| S3 | Aprender com as aprovações do piloto | Sonnet | - | a fazer |
-| S4 | Tema visual "Vice" (cores inspiradas em GTA VI) | Sonnet | - | a fazer |
+| H1 | Remover `mediapipe` sem uso | Haiku | - | mesclado |
+| H2 | Guarda de memória | Haiku | - | mesclado |
+| H3 | Léxico de exclamações PT-BR e EN | Haiku | - | mesclado |
+| S1 | Falha rápida por falta de memória | Sonnet | H2 mesclada | mesclado |
+| S2 | Transcrição pelas legendas do YouTube | Sonnet | - | mesclado |
+| S3 | Aprender com as aprovações do piloto | Sonnet | - | mesclado |
+| S4 | Tema visual "Vice" (cores inspiradas em GTA VI) | Sonnet | - | mesclado |
 
 ## Ordem
 
