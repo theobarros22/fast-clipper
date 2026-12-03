@@ -25,6 +25,7 @@ from fastclipper.autopilot.discovery import (
 from fastclipper.autopilot.state import AutopilotState
 from fastclipper.autopilot.studio_client import StudioClient, StudioError
 from fastclipper.process.memory_guard import is_out_of_memory_error
+from fastclipper.signals.learning import extract_signal_features
 
 logger = logging.getLogger("fastclipper.autopilot")
 
@@ -208,6 +209,7 @@ class AutopilotRunner:
                 hook=cp.get("hook"),
                 caption=caption,
                 hashtags=cp.get("hashtags", []),
+                features=extract_signal_features(m),
             )
             created += 1
 

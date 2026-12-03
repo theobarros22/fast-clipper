@@ -45,6 +45,7 @@ class AutopilotState:
                     hook TEXT,
                     caption TEXT,
                     hashtags TEXT,
+                    features TEXT,
                     status TEXT NOT NULL DEFAULT 'pendente',
                     publish_log TEXT,
                     created_at REAL NOT NULL,
@@ -53,6 +54,14 @@ class AutopilotState:
                 CREATE INDEX IF NOT EXISTS idx_cand_status ON candidates(status, created_at);
                 """
             )
+            self._migrate(conn)
+
+    @staticmethod
+    def _migrate(conn: sqlite3.Connection) -> None:
+        """Aplica migrações incrementais sem perder dados existentes."""
+        cols = {row["name"] for row in conn.execute("PRAGMA table_info(candidates)").fetchall()}
+        if "features" not in cols:
+            conn.execute("ALTER TABLE candidates ADD COLUMN features TEXT")
 
     def _connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(str(self.db_path), timeout=30)
@@ -97,18 +106,20 @@ class AutopilotState:
         cid = kw.pop("candidate_id", None) or f"cand_{uuid.uuid4().hex[:10]}"
         now = time.time()
         hashtags = kw.get("hashtags") or []
+        features = kw.get("features")
+        features_json = json.dumps(features, ensure_ascii=False) if isinstance(features, dict) else None
         with self._lock, self._connect() as conn:
             conn.execute(
                 """
                 INSERT INTO candidates (candidate_id, video_key, source_name, source_url, clip_path, package_zip,
-                    inicio_s, fim_s, score, reason, hook, caption, hashtags, status, created_at, updated_at)
-                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?, 'pendente', ?, ?)
+                    inicio_s, fim_s, score, reason, hook, caption, hashtags, features, status, created_at, updated_at)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?, 'pendente', ?, ?)
                 """,
                 (
                     cid, kw["video_key"], kw.get("source_name"), kw.get("source_url"), kw["clip_path"],
                     kw.get("package_zip"), kw.get("inicio_s"), kw.get("fim_s"), kw.get("score"),
                     kw.get("reason"), kw.get("hook"), kw.get("caption"), json.dumps(hashtags, ensure_ascii=False),
-                    now, now,
+                    features_json, now, now,
                 ),
             )
         return self.get_candidate(cid)  # type: ignore[return-value]
@@ -150,6 +161,27 @@ class AutopilotState:
             rows = conn.execute("SELECT status, COUNT(*) n FROM candidates GROUP BY status").fetchall()
             return {r["status"]: r["n"] for r in rows}
 
+    def list_labeled_features(self) -> List[Dict[str, Any]]:
+        """Retorna amostras rotuladas (aprovado, agendado, rejeitado) com features registradas."""
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT features, status FROM candidates
+                WHERE status IN ('aprovado', 'agendado', 'rejeitado')
+                  AND features IS NOT NULL AND features != ''
+                ORDER BY updated_at ASC
+                """
+            ).fetchall()
+        out: List[Dict[str, Any]] = []
+        for r in rows:
+            try:
+                feats = json.loads(r["features"])
+            except (TypeError, json.JSONDecodeError):
+                continue
+            if isinstance(feats, dict):
+                out.append({"features": feats, "status": r["status"]})
+        return out
+
     @staticmethod
     def _row(row: sqlite3.Row) -> Dict[str, Any]:
         d = dict(row)
@@ -157,6 +189,10 @@ class AutopilotState:
             d["hashtags"] = json.loads(d.get("hashtags") or "[]")
         except json.JSONDecodeError:
             d["hashtags"] = []
+        try:
+            d["features"] = json.loads(d["features"]) if d.get("features") else None
+        except (TypeError, json.JSONDecodeError):
+            d["features"] = None
         try:
             d["publish_log"] = json.loads(d["publish_log"]) if d.get("publish_log") else None
         except json.JSONDecodeError:
