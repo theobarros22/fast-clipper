@@ -113,6 +113,7 @@ class SQLiteStore:
                     layout_mode TEXT NOT NULL,
                     facecam_rect_json TEXT,
                     gameplay_rect_json TEXT,
+                    hud_protected_zones_json TEXT,
                     stacked_facecam_height INTEGER NOT NULL DEFAULT 720,
                     updated_at REAL NOT NULL
                 );
@@ -151,6 +152,11 @@ class SQLiteStore:
 
     # --- Presets de Layout por Canal ---
 
+    def _ensure_preset_columns(self, conn: sqlite3.Connection) -> None:
+        cols = {row["name"] for row in conn.execute("PRAGMA table_info(channel_presets)").fetchall()}
+        if "hud_protected_zones_json" not in cols:
+            conn.execute("ALTER TABLE channel_presets ADD COLUMN hud_protected_zones_json TEXT")
+
     def save_channel_preset(
         self,
         channel_id: str,
@@ -159,18 +165,23 @@ class SQLiteStore:
         facecam_rect: Optional[Dict[str, int]] = None,
         gameplay_rect: Optional[Dict[str, int]] = None,
         stacked_facecam_height: int = 720,
+        hud_protected_zones: Optional[List[Dict[str, int]]] = None,
     ) -> Dict[str, Any]:
         now = time.time()
         fc_json = json.dumps(facecam_rect) if facecam_rect else None
         gp_json = json.dumps(gameplay_rect) if gameplay_rect else None
+        huds = list(hud_protected_zones) if hud_protected_zones else []
+        hud_json = json.dumps(huds) if huds else None
         with self._lock, self.connect() as conn:
+            self._ensure_preset_columns(conn)
             conn.execute(
                 """
                 INSERT OR REPLACE INTO channel_presets
-                (channel_id, name, layout_mode, facecam_rect_json, gameplay_rect_json, stacked_facecam_height, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+                (channel_id, name, layout_mode, facecam_rect_json, gameplay_rect_json,
+                 hud_protected_zones_json, stacked_facecam_height, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 """,
-                (channel_id, name, layout_mode, fc_json, gp_json, int(stacked_facecam_height), now),
+                (channel_id, name, layout_mode, fc_json, gp_json, hud_json, int(stacked_facecam_height), now),
             )
         return {
             "channel_id": channel_id,
@@ -178,12 +189,14 @@ class SQLiteStore:
             "layout_mode": layout_mode,
             "facecam_rect": facecam_rect,
             "gameplay_rect": gameplay_rect,
+            "hud_protected_zones": huds,
             "stacked_facecam_height": int(stacked_facecam_height),
             "updated_at": now,
         }
 
     def get_channel_preset(self, channel_id: str) -> Optional[Dict[str, Any]]:
         with self._lock, self.connect() as conn:
+            self._ensure_preset_columns(conn)
             row = conn.execute("SELECT * FROM channel_presets WHERE channel_id = ?", (channel_id,)).fetchone()
             if not row:
                 return None
@@ -191,16 +204,24 @@ class SQLiteStore:
 
     def list_channel_presets(self) -> List[Dict[str, Any]]:
         with self._lock, self.connect() as conn:
+            self._ensure_preset_columns(conn)
             rows = conn.execute("SELECT * FROM channel_presets ORDER BY updated_at DESC").fetchall()
             return [self._row_to_preset(r) for r in rows]
 
+    def delete_channel_preset(self, channel_id: str) -> bool:
+        with self._lock, self.connect() as conn:
+            cur = conn.execute("DELETE FROM channel_presets WHERE channel_id = ?", (channel_id,))
+            return cur.rowcount > 0
+
     def _row_to_preset(self, row: sqlite3.Row) -> Dict[str, Any]:
+        hud_raw = row["hud_protected_zones_json"] if "hud_protected_zones_json" in row.keys() else None
         return {
             "channel_id": row["channel_id"],
             "name": row["name"],
             "layout_mode": row["layout_mode"],
             "facecam_rect": json.loads(row["facecam_rect_json"]) if row["facecam_rect_json"] else None,
             "gameplay_rect": json.loads(row["gameplay_rect_json"]) if row["gameplay_rect_json"] else None,
+            "hud_protected_zones": json.loads(hud_raw) if hud_raw else [],
             "stacked_facecam_height": int(row["stacked_facecam_height"]),
             "updated_at": float(row["updated_at"]),
         }

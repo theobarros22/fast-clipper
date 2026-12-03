@@ -362,3 +362,55 @@ def test_corte_exato_no_frame_29_97fps_zero_flash(tmp_path: Path):
     assert all(s == "stacked" for s in states[:first_solo]), "Layout alternou antes da hora"
     assert all(s == "solo" for s in states[first_solo:]), "Flash de layout empilhado após o corte"
 
+
+def test_presets_api_persiste_hud_protected_zones_e_migra_sqlite_legado(tmp_path: Path):
+    import sqlite3
+    from fastclipper.storage.sqlite_store import SQLiteStore
+
+    # 1. Banco legado sem coluna hud_protected_zones_json migra sem perder linhas
+    legacy_db = tmp_path / "legado.db"
+    with sqlite3.connect(str(legacy_db)) as conn:
+        conn.executescript(
+            """
+            CREATE TABLE channel_presets (
+                channel_id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                layout_mode TEXT NOT NULL,
+                facecam_rect_json TEXT,
+                gameplay_rect_json TEXT,
+                stacked_facecam_height INTEGER NOT NULL DEFAULT 720,
+                updated_at REAL NOT NULL
+            );
+            INSERT INTO channel_presets VALUES ('ch_old', 'Canal Antigo', 'stacked', '{"x":10,"y":10,"w":200,"h":150}', NULL, 720, 100.0);
+            """
+        )
+
+    st = SQLiteStore(legacy_db)
+    old = st.get_channel_preset("ch_old")
+    assert old is not None and old["hud_protected_zones"] == []
+
+    # 2. Endpoint Studio salva, lê e remove preset com hud_protected_zones
+    tc = TestClient(app)
+    r_save = tc.post(
+        "/api/v1/studio/presets",
+        json={
+            "channel_id": "ch_gta_hud",
+            "name": "GTA HUD Safe",
+            "layout_mode": "stacked",
+            "facecam_rect": {"x": 190, "y": 155, "w": 270, "h": 276},
+            "hud_protected_zones": [{"x": 20, "y": 820, "w": 300, "h": 220}],
+            "stacked_facecam_height": 720,
+        },
+    )
+    assert r_save.status_code == 200, r_save.text
+    assert r_save.json()["hud_protected_zones"] == [{"x": 20, "y": 820, "w": 300, "h": 220}]
+
+    r_get = tc.get("/api/v1/studio/presets/ch_gta_hud")
+    assert r_get.status_code == 200
+    assert r_get.json()["hud_protected_zones"] == [{"x": 20, "y": 820, "w": 300, "h": 220}]
+
+    r_del = tc.delete("/api/v1/studio/presets/ch_gta_hud")
+    assert r_del.status_code == 200 and r_del.json()["deleted"] is True
+    assert tc.get("/api/v1/studio/presets/ch_gta_hud").status_code == 404
+
+

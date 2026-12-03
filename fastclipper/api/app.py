@@ -464,6 +464,7 @@ class ChannelPresetRequest(BaseModel):
     layout_mode: str = "solo"
     facecam_rect: Optional[Dict[str, int]] = None
     gameplay_rect: Optional[Dict[str, int]] = None
+    hud_protected_zones: List[Dict[str, int]] = []
     stacked_facecam_height: int = 720
 
 
@@ -1190,7 +1191,7 @@ def studio_list_presets():
 
 @app.post("/api/v1/studio/presets", tags=["Studio"])
 def studio_save_preset(req: ChannelPresetRequest):
-    """Salva ou atualiza o preset de enquadramento (Facecam/Gameplay) de um canal."""
+    """Salva ou atualiza o preset de enquadramento (Facecam/Gameplay/HUD protegido) de um canal."""
     return sqlite_store.save_channel_preset(
         channel_id=req.channel_id,
         name=req.name,
@@ -1198,6 +1199,7 @@ def studio_save_preset(req: ChannelPresetRequest):
         facecam_rect=req.facecam_rect,
         gameplay_rect=req.gameplay_rect,
         stacked_facecam_height=req.stacked_facecam_height,
+        hud_protected_zones=req.hud_protected_zones,
     )
 
 
@@ -1208,6 +1210,14 @@ def studio_get_preset(channel_id: str):
     if not preset:
         raise HTTPException(status_code=404, detail="Preset de canal não encontrado.")
     return preset
+
+
+@app.delete("/api/v1/studio/presets/{channel_id}", tags=["Studio"])
+def studio_delete_preset(channel_id: str):
+    """Remove um preset de canal salvo no SQLite."""
+    if not sqlite_store.delete_channel_preset(channel_id):
+        raise HTTPException(status_code=404, detail="Preset de canal não encontrado.")
+    return {"deleted": True, "channel_id": channel_id}
 
 
 @app.post("/api/v1/studio/suggest-moments", tags=["Studio"])
