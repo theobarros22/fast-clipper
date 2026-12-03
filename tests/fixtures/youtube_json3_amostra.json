@@ -1,0 +1,36 @@
+{
+  "wireMagic": "pb3",
+  "events": [
+    {
+      "tStartMs": 1000,
+      "dDurationMs": 2400,
+      "segs": [
+        { "utf8": "[Música]" },
+        { "utf8": "\n" },
+        { "utf8": "Olha", "tOffsetMs": 0 },
+        { "utf8": " essa", "tOffsetMs": 400 },
+        { "utf8": " jogada", "tOffsetMs": 900 },
+        { "utf8": " insana", "tOffsetMs": 1500 }
+      ]
+    },
+    {
+      "tStartMs": 4000,
+      "dDurationMs": 1800,
+      "segs": [
+        { "utf8": "   " },
+        { "utf8": "Meu", "tOffsetMs": 0 },
+        { "utf8": " Deus", "tOffsetMs": 500 },
+        { "utf8": " [Music]", "tOffsetMs": 900 },
+        { "utf8": " corre!", "tOffsetMs": 1100 }
+      ]
+    },
+    {
+      "tStartMs": 6500,
+      "dDurationMs": 1000,
+      "segs": [
+        { "utf8": "clipa", "tOffsetMs": 0 },
+        { "utf8": " agora", "tOffsetMs": 450 }
+      ]
+    }
+  ]
+}
