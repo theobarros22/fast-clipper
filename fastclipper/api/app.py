@@ -2037,3 +2037,56 @@ def obs_update_scene_map(req: ObsSceneMapRequest):
     """Atualiza o mapeamento de cenas do OBS para modos 9:16 (stacked / solo)."""
     obs_client.timeline.set_scene_map(req.scene_layout_map)
     return obs_client.status()
+
+
+# -----------------------------------------------------------------------------
+# Leitor de Chat da Live (Twitch IRC anônimo + YouTube via pytchat)
+# -----------------------------------------------------------------------------
+
+from fastclipper.live.chat_reader import LiveChatMonitor  # noqa: E402
+
+live_chat_monitor = LiveChatMonitor()
+
+
+class LiveChatStartRequest(BaseModel):
+    platform: Literal["twitch", "youtube"] = "twitch"
+    channel_or_url: str
+    pre_roll_s: float = Field(6.0, ge=0.0, le=60.0)
+    clip_duration_s: float = Field(25.0, ge=3.0, le=180.0)
+    zscore_threshold: float = Field(2.0, ge=1.0, le=10.0)
+
+
+@app.get("/api/v1/live/chat/status", tags=["Chat ao Vivo"])
+def live_chat_status():
+    """Retorna o estado atual do leitor de chat ao vivo e mensagens recentes."""
+    return live_chat_monitor.status()
+
+
+@app.post("/api/v1/live/chat/start", tags=["Chat ao Vivo"])
+def live_chat_start(req: LiveChatStartRequest):
+    """Inicia monitoramento de chat da Twitch (IRC anônimo) ou YouTube (pytchat)."""
+    live_chat_monitor.pre_roll_s = req.pre_roll_s
+    live_chat_monitor.clip_duration_s = req.clip_duration_s
+    live_chat_monitor.detector.zscore_threshold = req.zscore_threshold
+    try:
+        if req.platform == "twitch":
+            return live_chat_monitor.start_twitch(req.channel_or_url)
+        return live_chat_monitor.start_youtube(req.channel_or_url)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/v1/live/chat/stop", tags=["Chat ao Vivo"])
+def live_chat_stop():
+    """Encerra o monitoramento de chat ao vivo."""
+    return live_chat_monitor.stop()
+
+
+@app.get("/api/v1/live/chat/spikes", tags=["Chat ao Vivo"])
+def live_chat_spikes(
+    pre_roll_s: Optional[float] = Query(None, ge=0.0, le=60.0),
+    clip_duration_s: Optional[float] = Query(None, ge=3.0, le=180.0),
+):
+    """Retorna picos de chat detectados com janelas de clipe já recuadas antes do pico."""
+    spikes = live_chat_monitor.detect_spikes(pre_roll_s=pre_roll_s, clip_duration_s=clip_duration_s)
+    return {"spikes": spikes, "count": len(spikes)}
