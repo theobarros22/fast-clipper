@@ -20,7 +20,6 @@ transcribe = [
 vision = [
     "numpy>=2.0",
     "opencv-python>=4.10",
-    "mediapipe>=0.10",
 ]
 ai = [
     "anthropic>=0.40",
