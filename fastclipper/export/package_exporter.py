@@ -75,6 +75,8 @@ class PackageExporter:
             if cues:
                 out_srt = pkg_dir / f"{slug}.srt"
                 out_srt.write_text(self.subtitle_engine.generate_srt(cues), encoding="utf-8")
+                out_vtt = pkg_dir / f"{slug}.vtt"
+                out_vtt.write_text(self.subtitle_engine.generate_vtt(cues), encoding="utf-8")
 
         # 3. Extrai capa.jpg do clipe
         out_cover = pkg_dir / "capa.jpg"

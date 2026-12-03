@@ -28,6 +28,15 @@ def to_srt_time(sec: float) -> str:
     return f"{h:02d}:{m:02d}:{s:02d},{ms:03d}"
 
 
+def to_vtt_time(sec: float) -> str:
+    """Converte segundos para o formato WebVTT: 00:01:23.456."""
+    total_ms = int(round(max(0.0, float(sec)) * 1000))
+    h, rest = divmod(total_ms, 3_600_000)
+    m, rest = divmod(rest, 60_000)
+    s, ms = divmod(rest, 1000)
+    return f"{h:02d}:{m:02d}:{s:02d}.{ms:03d}"
+
+
 def to_ass_time(sec: float) -> str:
     """Converte segundos para o formato ASS: 0:01:23.45 (centésimos de segundo)."""
     total_cs = int(round(max(0.0, float(sec)) * 100))
@@ -211,6 +220,15 @@ class SubtitleEngine:
         for i, cue in enumerate(cues, 1):
             linhas.append(str(i))
             linhas.append(f"{to_srt_time(cue.start_s)} --> {to_srt_time(cue.end_s)}")
+            linhas.append(cue.text)
+            linhas.append("")
+        return "\n".join(linhas)
+
+    def generate_vtt(self, cues: List[CaptionCue]) -> str:
+        """Gera arquivo no formato WebVTT (.vtt) compatível com players web e YouTube."""
+        linhas = ["WEBVTT", ""]
+        for cue in cues:
+            linhas.append(f"{to_vtt_time(cue.start_s)} --> {to_vtt_time(cue.end_s)}")
             linhas.append(cue.text)
             linhas.append("")
         return "\n".join(linhas)

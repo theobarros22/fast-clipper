@@ -5,6 +5,7 @@
   <p>
     <a href="#português">Português</a> ·
     <a href="#english">English</a> ·
+    <a href="docs/EVOLUCAO.md">Evolução &amp; Prints</a> ·
     <a href="#arquitetura-e-pipeline">Arquitetura</a> ·
     <a href="#enquadramento-916-e-troca-dinâmica-de-cena">Layout 9:16</a> ·
     <a href="#como-executar">Como executar</a>
@@ -39,9 +40,13 @@ O **Fast Clipper** é um estúdio local de corte e edição vertical (**9:16** e
   - **Troca dinâmica de cena (`Stacked ↔ Solo`) em passo único no FFmpeg:** detecta trocas de cena com precisão exata de PTS (`relative_pts_s`), checa via **YuNet ONNX** se o rosto continua na facecam fixa e alterna automaticamente para câmera cheia centralizada no rosto (*Just Chatting*) — validado frame a frame em **29.97 fps (`0-flash`)**.
   - **Solo 9:16** (alinhamento esquerda/centro/direita ou prioridade facial / falante ativo) e **Encaixar 16:9 (`blur_fit`)**.
 - **Transcrição, legendas e empacotamento local:**
-  - Transcrição via `faster-whisper` (GPU CUDA ou fallback CPU), legendas ASS animadas (`Viral Bounce`, `Minimal Clean`, `Cinema Editorial`), normalização `-14 LUFS`, marca d'água `@canal` e exportação em `.zip` (`.mp4` + `.srt` + `capa.jpg` + copy).
-- **Piloto Automático com fila de aprovação humana (`/aprovacao`):**
-  - Monitora canais autorizados ou pasta de entrada, gera candidatos e só publica após aprovação humana.
+  - Transcrição via `faster-whisper` (GPU CUDA ou fallback CPU) ou legendas do YouTube (`json3`), legendas ASS animadas (`Viral Bounce`, `Minimal Clean`, `Cinema Editorial`), exportação **SRT + WebVTT (`.vtt`)**, normalização `-14 LUFS`, marca d'água `@canal` e pacotes `.zip` prontos para publicação.
+- **OBS WebSocket v5, Download em 2 Etapas e Chat da Live:**
+  - Conexão nativa **OBS WebSocket v5** (troca de cena exata em tempo real), **download inteligente em 2 etapas** (só áudio primeiro + só os trechos escolhidos em 1080p) e **leitor de chat ao vivo** (Twitch IRC anônimo + YouTube alimentando `ChatSpikeDetector` com recuo antes do pico).
+- **Piloto Automático com fila de aprovação humana (`/aprovacao`) e aprendizado de pesos:**
+  - Monitora canais autorizados ou pasta de entrada, aprende com suas aprovações/rejeições (`weights.json`) e só publica após aprovação humana.
+
+> Veja a linha do tempo completa com prints antes/depois e vídeo demonstrativo em **[docs/EVOLUCAO.md](docs/EVOLUCAO.md)** (ou assista direto ao clipe demo: [docs/media/fastclipper-demo-9x16.mp4](docs/media/fastclipper-demo-9x16.mp4)).
 
 ---
 
