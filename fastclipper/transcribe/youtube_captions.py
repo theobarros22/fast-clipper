@@ -13,6 +13,8 @@ from __future__ import annotations
 import json
 import logging
 import re
+import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -193,6 +195,29 @@ def parse_json3(data: Dict[str, Any], offset_s: float = 0.0) -> List[WordTiming]
     return palavras
 
 
+def _host_permitido(host: str) -> bool:
+    host = (host or "").lower().rstrip(".")
+    return host in ("youtube.com", "www.youtube.com") or host.endswith(".googlevideo.com")
+
+
+def url_legenda_permitida(url: str) -> bool:
+    """Só aceita https para youtube.com/www.youtube.com/*.googlevideo.com (sem credenciais)."""
+    try:
+        partes = urllib.parse.urlsplit(url)
+    except ValueError:
+        return False
+    if partes.scheme != "https" or partes.username or partes.password:
+        return False
+    return _host_permitido(partes.hostname or "")
+
+
+class _SemRedirecionamentoForaDaLista(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not url_legenda_permitida(newurl):
+            raise urllib.error.URLError(f"redirecionamento bloqueado: {newurl}")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
 def fetch_youtube_words(
     url_faixa: str,
     timeout_s: float = 30.0,
@@ -201,12 +226,16 @@ def fetch_youtube_words(
     """Baixa e converte a faixa ``json3`` do YouTube. Nunca levanta exceção."""
     if not url_faixa or not isinstance(url_faixa, str):
         return None
+    if not url_legenda_permitida(url_faixa):
+        logger.warning("URL de legendas rejeitada (fora da lista permitida): %s", url_faixa)
+        return None
     try:
+        abridor = urllib.request.build_opener(_SemRedirecionamentoForaDaLista())
         req = urllib.request.Request(
             url_faixa,
             headers={"User-Agent": _USER_AGENT, "Accept": "application/json"},
         )
-        with urllib.request.urlopen(req, timeout=timeout_s) as resp:
+        with abridor.open(req, timeout=timeout_s) as resp:
             raw = resp.read(max_bytes + 1)
         if len(raw) > max_bytes:
             logger.warning("Faixa de legendas do YouTube excedeu o limite de %d bytes.", max_bytes)

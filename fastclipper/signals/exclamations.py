@@ -60,12 +60,11 @@ _SINGLE_PATTERNS: List[Tuple[str, Pattern[str], float]] = [
     ("atira", re.compile(r"^atira+$"), 2.0),
     ("morreu", re.compile(r"^morreu+$"), 2.0),
     ("explodiu", re.compile(r"^explodiu+$"), 2.0),
-    ("bateu", re.compile(r"^bateu+$"), 2.0),
+    ("bateu", re.compile(r"^bateu+$"), 1.0),
     ("run", re.compile(r"^run+$"), 2.0),
     ("police", re.compile(r"^police$"), 2.0),
     # Dor e susto (peso 2.0)
     ("socorro", re.compile(r"^socorro+$"), 2.0),
-    ("ai", re.compile(r"^(?:ai+|aiai+)$"), 2.0),
     ("aaa", re.compile(r"^a{3,}$"), 2.0),
     ("naooo", re.compile(r"^na+o{3,}$"), 2.0),
     # Interjeição fraca (peso 0.7)
@@ -82,6 +81,14 @@ _SINGLE_PATTERNS: List[Tuple[str, Pattern[str], float]] = [
 
 _TRIM_PUNCT_RE = re.compile(r"^[^\w]+|[^\w]+$")
 
+# Interjeições fracas: somadas por janela com teto (fala normal não satura o score).
+_CHAVES_FRACAS = frozenset({"nossa", "eita", "opa", "vish", "uau", "wow", "oh", "mano", "vei"})
+_TETO_FRACAS_JANELA = 1.4
+# Repetição só acumula se ocorrer em até 1,5 s da anterior.
+_JANELA_REPETICAO_S = 1.5
+_AI_RE = re.compile(r"^(?:ai+|aiai+)$")
+_AI_ALONGADO_RE = re.compile(r"^(?:aii+|aiai+)$")
+
 
 def _normalizar_token(texto: str) -> str:
     """Converte para minúsculas sem acento (NFD) e remove pontuação das bordas."""
@@ -91,9 +98,24 @@ def _normalizar_token(texto: str) -> str:
     return limpo
 
 
-def _match_single(token_norm: str) -> Tuple[str, float] | None:
+def _match_ai(token_bruto: str, token_norm: str) -> Tuple[str, float] | None:
+    """"aí" (com acento) é conjunção e nunca pontua; "ai" só vale alongado ou com '!'."""
+    if not _AI_RE.match(token_norm):
+        return None
+    sem_bordas = _TRIM_PUNCT_RE.sub("", (token_bruto or "").strip().lower())
+    if "í" in sem_bordas or "i\u0301" in sem_bordas:
+        return None
+    if _AI_ALONGADO_RE.match(token_norm) or (token_bruto or "").strip().endswith("!"):
+        return "ai", 2.0
+    return None
+
+
+def _match_single(token_norm: str, token_bruto: str = "") -> Tuple[str, float] | None:
     if not token_norm:
         return None
+    ai = _match_ai(token_bruto, token_norm)
+    if ai:
+        return ai
     for chave, pat, peso in _SINGLE_PATTERNS:
         if pat.match(token_norm):
             return chave, peso
@@ -107,23 +129,30 @@ def word_weight(palavra: str) -> float:
         return 0.0
     bonus_excl = 1.0 if bruta.endswith("!") else 0.0
     norm = _normalizar_token(bruta)
-    matched = _match_single(norm)
+    matched = _match_single(norm, bruta)
     base = matched[1] if matched else 0.0
     return round(base + bonus_excl, 4)
 
 
-def phrase_hits(palavras: List[WordTiming]) -> List[Tuple[float, float, str, float]]:
-    """Detecta palavras e expressões de até 4 tokens com seus intervalos e pesos.
+def _hits_com_chave(palavras: List[WordTiming]) -> List[Tuple[float, float, str, float, str]]:
+    """Núcleo da detecção: ``(start_s, end_s, trecho, peso, chave)``.
 
-    Retorna uma lista de tuplas ``(start_s, end_s, trecho_casado, peso)``.
-    Repetições da mesma expressão acumulam até o teto de 3x o peso base.
+    Repetições da mesma expressão acumulam até 3x o peso base, mas só quando
+    ocorrem em até 1,5 s da anterior; depois disso o acumulado reinicia.
     """
     if not palavras:
         return []
 
     tokens_norm = [_normalizar_token(w.word) for w in palavras]
-    hits: List[Tuple[float, float, str, float]] = []
+    hits: List[Tuple[float, float, str, float, str]] = []
     acumulado_chave: Dict[str, float] = {}
+    ultimo_fim_chave: Dict[str, float] = {}
+
+    def _usado(chave: str, inicio: float) -> float:
+        fim_ant = ultimo_fim_chave.get(chave)
+        if fim_ant is not None and inicio - fim_ant > _JANELA_REPETICAO_S:
+            acumulado_chave[chave] = 0.0
+        return acumulado_chave.get(chave, 0.0)
 
     i = 0
     total = len(palavras)
@@ -138,17 +167,15 @@ def phrase_hits(palavras: List[WordTiming]) -> List[Tuple[float, float, str, flo
                     tem_excl = any((w.word or "").strip().endswith("!") for w in palavras[i : i + jan])
                     peso_bruto = peso_base + (1.0 if tem_excl else 0.0)
                     teto = 3.0 * peso_bruto
-                    usado = acumulado_chave.get(chave, 0.0)
+                    ini = float(palavras[i].start_s)
+                    fim = float(palavras[i + jan - 1].end_s)
+                    usado = _usado(chave, ini)
                     peso_efetivo = min(peso_bruto, max(0.0, teto - usado))
+                    ultimo_fim_chave[chave] = fim
                     if peso_efetivo > 0.0:
                         acumulado_chave[chave] = usado + peso_efetivo
                         trecho_orig = " ".join(w.word for w in palavras[i : i + jan])
-                        hits.append((
-                            float(palavras[i].start_s),
-                            float(palavras[i + jan - 1].end_s),
-                            trecho_orig,
-                            round(peso_efetivo, 4),
-                        ))
+                        hits.append((ini, fim, trecho_orig, round(peso_efetivo, 4), chave))
                     i += jan
                     casou_multi = True
                     break
@@ -158,32 +185,40 @@ def phrase_hits(palavras: List[WordTiming]) -> List[Tuple[float, float, str, flo
         if casou_multi:
             continue
 
-        # Fallback para token isolado
         w = palavras[i]
         norm = tokens_norm[i]
-        matched = _match_single(norm)
+        matched = _match_single(norm, w.word)
         tem_excl = (w.word or "").strip().endswith("!")
         if matched or tem_excl:
             chave = matched[0] if matched else f"excl_{norm}"
             peso_bruto = (matched[1] if matched else 0.0) + (1.0 if tem_excl else 0.0)
             teto = 3.0 * peso_bruto
-            usado = acumulado_chave.get(chave, 0.0)
+            ini = float(w.start_s)
+            fim = float(w.end_s)
+            usado = _usado(chave, ini)
             peso_efetivo = min(peso_bruto, max(0.0, teto - usado))
+            ultimo_fim_chave[chave] = fim
             if peso_efetivo > 0.0:
                 acumulado_chave[chave] = usado + peso_efetivo
-                hits.append((
-                    float(w.start_s),
-                    float(w.end_s),
-                    w.word,
-                    round(peso_efetivo, 4),
-                ))
+                hits.append((ini, fim, w.word, round(peso_efetivo, 4), chave))
         i += 1
 
     return hits
 
 
+def phrase_hits(palavras: List[WordTiming]) -> List[Tuple[float, float, str, float]]:
+    """Detecta palavras e expressões de até 4 tokens com seus intervalos e pesos.
+
+    Retorna uma lista de tuplas ``(start_s, end_s, trecho_casado, peso)``.
+    """
+    return [(a, b, c, d) for a, b, c, d, _ in _hits_com_chave(palavras)]
+
+
 def window_score(palavras: List[WordTiming], inicio_s: float, fim_s: float) -> float:
-    """Pontuação normalizada (0..1) de exclamações dentro da janela [inicio_s, fim_s]."""
+    """Pontuação normalizada (0..1) de exclamações dentro da janela [inicio_s, fim_s].
+
+    Interjeições fracas (nossa, mano, vei...) somam no máximo 1,4 por janela.
+    """
     duracao = float(fim_s) - float(inicio_s)
     if duracao <= 0.0 or not palavras:
         return 0.0
@@ -195,11 +230,13 @@ def window_score(palavras: List[WordTiming], inicio_s: float, fim_s: float) -> f
     if not recorte:
         return 0.0
 
-    hits = phrase_hits(recorte)
+    hits = _hits_com_chave(recorte)
     if not hits:
         return 0.0
 
-    soma = sum(peso for _, _, _, peso in hits)
+    fracas = sum(h[3] for h in hits if h[4] in _CHAVES_FRACAS)
+    fortes = sum(h[3] for h in hits if h[4] not in _CHAVES_FRACAS)
+    soma = fortes + min(fracas, _TETO_FRACAS_JANELA)
     return round(min(1.0, soma / (duracao * 0.6)), 4)
 
 
