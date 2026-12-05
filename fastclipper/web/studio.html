@@ -508,6 +508,7 @@
             <button type="button" class="tab-btn" id="tabbtn-results" role="tab" aria-selected="false" aria-controls="tab-results" data-tab="results">Resultados e Exportação</button>
             <button type="button" class="tab-btn" id="tabbtn-control" role="tab" aria-selected="false" aria-controls="tab-control" data-tab="control">Control Plane</button>
         </div>
+        <button type="button" id="btn-nova-tarefa" class="chip" title="Limpa o que está na tela e abre um Studio em branco (não apaga nada do disco)">+ Nova tarefa</button>
         <div class="shortcut-hint">Atalhos: [I] Marcar Início · [O] Marcar Fim · [Ctrl+Enter] Renderizar</div>
     </div>
 
@@ -1406,12 +1407,9 @@ http://127.0.0.1:8000/docs</div>
                     const dur = s.duration_s ? `${s.duration_s.toFixed(1)}s` : 'local';
                     sel.appendChild(el('option', { value: s.file_path, textContent: `${s.title} (${dur})` }));
                 }
-                const vp = document.getElementById('video_path');
-                if (vp && !vp.value.trim() && items.length > 0) {
-                    vp.value = items[0].file_path;
-                    sel.value = items[0].file_path;
-                    loadSourceVideo();
-                }
+                // O Studio abre em branco: a fonte so e carregada quando o usuario escolhe uma.
+                const vpAtual = document.getElementById('video_path');
+                if (vpAtual && vpAtual.value.trim()) sel.value = vpAtual.value.trim();
             } catch (err) {
                 setStatus(`Erro ao carregar fontes: ${err.message}`, 'err');
             }
@@ -2818,7 +2816,45 @@ http://127.0.0.1:8000/docs</div>
             }
         }
 
+        function novaTarefa() {
+            if (liveRunningState) {
+                setStatus('Há uma live em andamento: pare a live antes de abrir uma nova tarefa.', 'warn');
+                return;
+            }
+            try { sessionStorage.removeItem('fc_studio_state'); } catch (e) {}
+            const zerar = (id, valor) => { const x = document.getElementById(id); if (x) x.value = valor; };
+            zerar('video_path', '');
+            zerar('live_url', '');
+            zerar('inicio_s', '0.0');
+            zerar('fim_s', '5.0');
+            zerar('subtitle_text', '');
+            zerar('hook_title', '');
+            const sel = document.getElementById('sources-select');
+            if (sel) sel.value = '';
+            const player = document.getElementById('source-player');
+            if (player) { player.pause(); player.removeAttribute('src'); player.load(); }
+            sourceDuration = null;
+            transcribedWords = null;
+            lastSuggestions = [];
+            lastClipBounds = null;
+            currentClipFilename = null;
+            const sugWrap = document.getElementById('suggestions-wrap');
+            if (sugWrap) sugWrap.style.display = 'none';
+            const sugList = document.getElementById('suggestions-list');
+            if (sugList) sugList.textContent = '';
+            const badge = document.getElementById('duration-badge');
+            if (badge) badge.textContent = 'Duração: 0.0s';
+            updateCutBufferWarning('');
+            switchTab('studio');
+            setStatus('Nova tarefa pronta: cole um link na URL da live ou escolha um vídeo.', 'idle');
+            const liveBox = document.getElementById('live-clipper-box');
+            if (liveBox) liveBox.open = true;
+            const liveInput = document.getElementById('live_url');
+            if (liveInput) liveInput.focus();
+        }
         function bindEvents() {
+            const btnNova = document.getElementById('btn-nova-tarefa');
+            if (btnNova) btnNova.addEventListener('click', novaTarefa);
             const tabBtns = [...document.querySelectorAll('.tab-btn')];
             tabBtns.forEach((btn, idx) => {
                 btn.addEventListener('click', () => switchTab(btn.dataset.tab));
