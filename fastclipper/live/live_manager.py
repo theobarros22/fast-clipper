@@ -1213,6 +1213,15 @@ class LiveManager:
             raise RuntimeError("Nenhuma transmissão ao vivo ativa.")
         return session.update_settings(**kwargs)
 
+    def reset_session(self) -> bool:
+        """Descarta a sessão encerrada (e seus clipes registrados). Recusa se houver live rodando."""
+        with self._lock:
+            sessao = self.current_session
+            if sessao is not None and getattr(sessao, "running", False):
+                return False
+            self.current_session = None
+            return True
+
     def remove_clip_entry(self, filename: str) -> bool:
         session = self.current_session
         if not session:

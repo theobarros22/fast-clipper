@@ -93,6 +93,15 @@ class PipelineRunner:
         self.encoder_manager = HardwareEncoderManager(ffmpeg_bin=self.ffmpeg_bin)
         self._cancel_event = threading.Event()
 
+    def set_output_dir(self, novo: str | Path) -> Path:
+        """Aponta o runner e seus renderizadores para outra pasta de saída (uma por tarefa)."""
+        pasta = Path(novo)
+        pasta.mkdir(parents=True, exist_ok=True)
+        self.output_dir = pasta
+        self.render_adapter.output_dir = pasta
+        self.comparison_renderer.output_dir = pasta
+        return pasta
+
     def request_cancel(self) -> None:
         """Sinaliza cancelamento imediato da renderização e do lote atual."""
         self._cancel_event.set()

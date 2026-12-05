@@ -139,7 +139,31 @@ social_vault = OAuthTokenVault()
 prechecker = MediaPrechecker()
 vod_ingestor = VodIngestor(store=sqlite_store, projects_root=DATA_DIR / "projects")
 whisper_service = WhisperTranscriptionService(store=sqlite_store, model_name="small")
-pipeline_runner = PipelineRunner(queue=durable_queue, output_dir=DATA_DIR / "output_clips")
+CLIPS_ROOT = DATA_DIR / "output_clips"
+
+
+def _nova_pasta_de_tarefa() -> tuple[str, Path]:
+    """Cria o identificador e o caminho da pasta de cortes de uma nova tarefa."""
+    import time as _time
+    import uuid as _uuid
+    tid = f"tarefa_{_time.strftime('%Y%m%d_%H%M%S')}_{_uuid.uuid4().hex[:6]}"
+    return tid, CLIPS_ROOT / tid
+
+
+def _limpar_pastas_de_tarefa_vazias() -> None:
+    """Remove pastas de tarefas anteriores que nunca receberam nenhum corte."""
+    import shutil as _shutil
+    if not CLIPS_ROOT.exists():
+        return
+    for pasta in CLIPS_ROOT.glob("tarefa_*"):
+        if pasta.is_dir() and not any(p.is_file() for p in pasta.rglob("*")):
+            _shutil.rmtree(pasta, ignore_errors=True)
+
+
+_limpar_pastas_de_tarefa_vazias()
+_tarefa_id, _tarefa_dir = _nova_pasta_de_tarefa()
+_tarefa_atual: Dict[str, str] = {"id": _tarefa_id}
+pipeline_runner = PipelineRunner(queue=durable_queue, output_dir=_tarefa_dir)
 live_manager = LiveManager(
     projects_root=DATA_DIR / "projects",
     pipeline_runner=pipeline_runner,
@@ -650,6 +674,23 @@ def list_studio_clips():
             "download_url": f"/api/v1/studio/video/{f.name}",
         })
     return res
+
+
+@app.get("/api/v1/studio/tasks/current", tags=["Studio"])
+def current_studio_task():
+    """Identifica a tarefa ativa: todos os cortes listados pertencem só a ela."""
+    return {"task_id": _tarefa_atual["id"], "output_dir": str(pipeline_runner.output_dir)}
+
+
+@app.post("/api/v1/studio/tasks/new", tags=["Studio"])
+def new_studio_task():
+    """Abre uma tarefa nova e vazia: nova pasta de cortes e sessão de live zerada."""
+    if not live_manager.reset_session():
+        raise HTTPException(status_code=409, detail="Há uma live em andamento: pare a live antes de abrir uma nova tarefa.")
+    tid, pasta = _nova_pasta_de_tarefa()
+    pipeline_runner.set_output_dir(pasta)
+    _tarefa_atual["id"] = tid
+    return {"task_id": tid, "output_dir": str(pasta)}
 
 
 @app.get("/api/v1/studio/video/{filename}", tags=["Studio"])
@@ -1352,7 +1393,7 @@ def _dir_size_mb(path: Path) -> float:
 def studio_storage_stats():
     """Retorna uso de disco dos clipes gerados, exportações e buffers ao vivo."""
     return {
-        "output_clips_mb": _dir_size_mb(pipeline_runner.output_dir),
+        "output_clips_mb": _dir_size_mb(CLIPS_ROOT),
         "exports_mb": _dir_size_mb(package_exporter.exports_root),
         "live_buffers_mb": _dir_size_mb(DATA_DIR / "projects" / "proj_default" / "live"),
     }

@@ -2816,9 +2816,15 @@ http://127.0.0.1:8000/docs</div>
             }
         }
 
-        function novaTarefa() {
+        async function novaTarefa() {
             if (liveRunningState) {
                 setStatus('Há uma live em andamento: pare a live antes de abrir uma nova tarefa.', 'warn');
+                return;
+            }
+            try {
+                await api('/api/v1/studio/tasks/new', { method: 'POST' });
+            } catch (e) {
+                setStatus('Não foi possível abrir a nova tarefa: ' + (e && e.message ? e.message : e), 'warn');
                 return;
             }
             try { sessionStorage.removeItem('fc_studio_state'); } catch (e) {}
@@ -2851,6 +2857,8 @@ http://127.0.0.1:8000/docs</div>
             if (liveBox) liveBox.open = true;
             const liveInput = document.getElementById('live_url');
             if (liveInput) liveInput.focus();
+            loadClipsList();
+            loadStorageStats();
         }
         function bindEvents() {
             const btnNova = document.getElementById('btn-nova-tarefa');
