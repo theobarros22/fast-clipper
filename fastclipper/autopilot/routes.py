@@ -172,3 +172,75 @@ def run_now():
 
     threading.Thread(target=_job, daemon=True, name="autopilot-run-now").start()
     return {"started": True}
+
+
+# -----------------------------------------------------------------------------
+# Radar de Clipes da Comunidade (Twitch + Kick a cada 60s por views/min)
+# -----------------------------------------------------------------------------
+
+from fastclipper.autopilot.clip_radar import ClipRadar, RadarChannel  # noqa: E402
+
+clip_radar = ClipRadar()
+
+
+class RadarChannelPayload(BaseModel):
+    platform: str
+    channel: str
+    authorization_ref: str
+    enabled: bool = True
+
+
+class RadarConfigRequest(BaseModel):
+    channels: List[RadarChannelPayload]
+    poll_interval_s: float = 60.0
+    max_age_minutes: float = 60.0
+    min_views: int = 5
+    min_views_per_minute: float = 1.0
+
+
+@router.get("/api/v1/autopilot/radar/status")
+def radar_status():
+    """Retorna estado do Radar de Clipes (Twitch/Kick) e clipes ranqueados por views/min."""
+    return clip_radar.status()
+
+
+@router.post("/api/v1/autopilot/radar/config")
+def radar_configure(req: RadarConfigRequest):
+    """Configura canais autorizados e limiares de velocidade do Radar de Clipes."""
+    try:
+        chs = [
+            RadarChannel(
+                platform=c.platform,
+                channel=c.channel,
+                authorization_ref=c.authorization_ref,
+                enabled=c.enabled,
+            )
+            for c in req.channels
+        ]
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    return clip_radar.configure(
+        channels=chs,
+        poll_interval_s=req.poll_interval_s,
+        max_age_minutes=req.max_age_minutes,
+        min_views=req.min_views,
+        min_views_per_minute=req.min_views_per_minute,
+    )
+
+
+@router.post("/api/v1/autopilot/radar/scan-now")
+def radar_scan_now():
+    """Executa uma varredura imediata na Twitch/Kick e devolve clipes por velocidade."""
+    return clip_radar.scan_once()
+
+
+@router.post("/api/v1/autopilot/radar/start")
+def radar_start():
+    """Inicia a varredura periódica (padrão: 60s) em segundo plano."""
+    return clip_radar.start()
+
+
+@router.post("/api/v1/autopilot/radar/stop")
+def radar_stop():
+    """Encerra a varredura periódica do Radar de Clipes."""
+    return clip_radar.stop()
