@@ -134,8 +134,8 @@ def test_api_social_and_kill_switch():
         "autopost_enabled": False,
     }
     res_acc = client.post("/api/v1/social/accounts", json=acc_payload, headers=headers)
-    assert res_acc.status_code == 200
-    assert res_acc.json()["account_name"] == "Canal YouTube Oficial"
+    # Cadastro desativado ate o cofre de credenciais ficar pronto para producao.
+    assert res_acc.status_code == 503
 
     # Aciona Kill Switch
     res_kill = client.post("/api/v1/social/kill-switch", json={"active": True}, headers=headers)

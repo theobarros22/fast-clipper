@@ -123,7 +123,7 @@ async def local_security_guard(request: Request, call_next):
     if origin:
         from urllib.parse import urlparse
         parsed = urlparse(origin)
-        if (parsed.hostname or "").lower() not in ALLOWED_HOSTS:
+        if (parsed.scheme, parsed.netloc.lower()) != (request.url.scheme, host_header.lower()):
             return JSONResponse(status_code=403, content={"detail": "Origem cross-origin bloqueada."})
 
     return await call_next(request)

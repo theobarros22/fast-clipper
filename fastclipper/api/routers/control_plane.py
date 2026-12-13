@@ -205,23 +205,7 @@ def register_social_account(
     req: RegisterSocialAccountRequest,
     x_org_id: str = Header("org_default", alias="X-Org-ID"),
 ):
-    _app = get_app_module()
-
-    try:
-        plat = SocialPlatform(req.platform.lower())
-    except ValueError:
-        plat = SocialPlatform.YOUTUBE_SHORTS
-
-    acc = _app.social_vault.register_account(
-        org_id=x_org_id,
-        platform=plat,
-        account_name=req.account_name,
-        access_token=req.access_token,
-        scopes=req.scopes,
-        autopost_enabled=req.autopost_enabled,
-    )
-    return acc.to_dict()
-
+    raise HTTPException(status_code=503, detail="Conexão social indisponível: cofre de credenciais ainda não está pronto para produção.")
 
 @router.post("/api/v1/social/kill-switch", tags=["Social"])
 def set_kill_switch(req: KillSwitchRequest, x_org_id: str = Header("org_default", alias="X-Org-ID")):

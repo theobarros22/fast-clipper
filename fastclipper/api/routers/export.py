@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional
 
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from fastclipper.api.routers import get_app_module
 from fastclipper.export.copy_generator import generate_post_copy
@@ -16,7 +16,7 @@ router = APIRouter(tags=["Exportação & Receita"])
 
 class GenerateCopyRequest(BaseModel):
     transcript_text: str = ""
-    platform: str = "tiktok"
+    platform: Literal["tiktok", "shorts", "reels", "youtube", "x"] = "tiktok"
     channel_name: Optional[str] = None
     use_llm: bool = False
 
@@ -37,9 +37,9 @@ class ClipResultRequest(BaseModel):
     clip_filename: str
     platform: str = "tiktok"
     post_url: Optional[str] = None
-    views_24h: int = 0
-    views_7d: int = 0
-    revenue_brl: float = 0.0
+    views_24h: int = Field(0, ge=0)
+    views_7d: int = Field(0, ge=0)
+    revenue_brl: float = Field(0.0, ge=0.0)
     layout_mode: Optional[str] = None
     subtitle_preset: Optional[str] = None
     channel_id: Optional[str] = None

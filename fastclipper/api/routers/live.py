@@ -7,7 +7,7 @@ from typing import Any, Dict, List, Literal, Optional
 
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from fastclipper.api.routers import get_app_module
 from fastclipper.live.screen_capture import ScreenSpec, build_screen_url, list_screen_sources
@@ -76,6 +76,17 @@ class LiveStartRequest(BaseModel):
     def _val_h(cls, v: int) -> int:
         return _check_even_h(v)
 
+    @field_validator("subtitle_preset")
+    @classmethod
+    def _val_preset(cls, v: str) -> str:
+        return get_app_module()._check_subtitle_preset(v)
+
+    @model_validator(mode="after")
+    def _val_source(self):
+        if self.source_type == "url" and not self.url.strip():
+            raise ValueError("Informe a URL da live (YouTube, X, Twitch ou Kick).")
+        return self
+
 
 class LiveSettingsRequest(BaseModel):
     auto_clip: Optional[bool] = None
@@ -104,6 +115,11 @@ class LiveSettingsRequest(BaseModel):
     def _val_h(cls, v: Optional[int]) -> Optional[int]:
         return _check_even_h(v) if v is not None else None
 
+    @field_validator("subtitle_preset")
+    @classmethod
+    def _val_preset(cls, v: Optional[str]) -> Optional[str]:
+        return get_app_module()._check_subtitle_preset(v) if v is not None else None
+
 
 class LiveMarkRequest(BaseModel):
     pre_s: float = Field(30.0, ge=3.0, le=360.0)
@@ -129,6 +145,11 @@ class LiveMarkRequest(BaseModel):
     @classmethod
     def _val_h(cls, v: Optional[int]) -> Optional[int]:
         return _check_even_h(v) if v is not None else None
+
+    @field_validator("subtitle_preset")
+    @classmethod
+    def _val_preset(cls, v: Optional[str]) -> Optional[str]:
+        return get_app_module()._check_subtitle_preset(v) if v is not None else None
 
 
 class LiveReplayRequest(BaseModel):
